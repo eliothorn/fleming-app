@@ -42,6 +42,10 @@ const C = {
   display:"var(--font-display), Georgia, serif",
 };
 
+// Where residents actually pay: the office's Buildium Resident Center. Linked
+// from the balance on Home and, always, from Profile.
+const RESIDENT_PORTAL_URL = "https://dangelo-realty.managebuilding.com/Resident/portal/login";
+
 // Role colours drawn from the brand palette rather than arbitrary hues. Every
 // pairing below was contrast-checked: white initials on the avatar colour and
 // the label text on its own soft background both clear 4.5:1.
@@ -448,7 +452,7 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,submissionsReachOff
             money-transmitter licensing — a lot of exposure to rebuild something
             that works. The app reports the number and hands over. */}
         {balance&&balance.total>0&&(
-          <a href="https://dangelo-realty.managebuilding.com/Resident/portal/login" target="_blank" rel="noopener noreferrer"
+          <a href={RESIDENT_PORTAL_URL} target="_blank" rel="noopener noreferrer"
              style={{display:"block",marginTop:12,background:C.primary,color:"#fff",fontSize:13.5,fontWeight:700,padding:"12px",borderRadius:12,textAlign:"center",textDecoration:"none",boxShadow:"0 2px 10px rgba(13,27,51,0.28)"}}>
             Pay this balance →
           </a>
@@ -1694,7 +1698,10 @@ function ProfileScreen({me,role,setRole,onNav,onSignOut,canViewAs,ownerBalance})
       <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
         <span className="fl-tap" onClick={()=>onNav("home")} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer"}}>← Home</span>
       </div>
-      <div style={{margin:"16px 16px 0",background:"#fff",borderRadius:20,border:`1px solid ${C.border}`,overflow:"hidden",boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 4px 16px rgba(16,24,40,0.06)"}}>
+      {/* flexShrink 0: this screen is a scrolling flex column, and once its
+          contents outgrow the screen the browser shrinks children to fit.
+          With overflow hidden this card could shrink to nothing at all. */}
+      <div style={{margin:"16px 16px 0",background:"#fff",borderRadius:20,border:`1px solid ${C.border}`,overflow:"hidden",flexShrink:0,boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 4px 16px rgba(16,24,40,0.06)"}}>
         <div style={{background:`linear-gradient(135deg,${p.color}22 0%,${p.color}08 100%)`,padding:"24px 20px",display:"flex",flexDirection:"column",alignItems:"center",borderBottom:`1px solid ${C.border}`}}>
           <AvatarEditor initial={initial} color={p.color} />
           <div style={{fontSize:19,fontWeight:700,color:C.text,marginBottom:4}}>{displayName}</div>
@@ -1715,6 +1722,22 @@ function ProfileScreen({me,role,setRole,onNav,onSignOut,canViewAs,ownerBalance})
       {/* An owner's money, directly under their name. This screen was previously
           the one place with nothing on it worth opening — the Owner report
           button led here and found a role description. */}
+      {/* Always here, whatever the balance. Home only offers to pay when
+          something is owed, which left a resident paying early or setting up
+          payments with no way into the Resident Center from the app. */}
+      {role==="resident" && (
+        <a href={RESIDENT_PORTAL_URL} target="_blank" rel="noopener noreferrer"
+           style={{margin:"12px 16px 0",padding:"14px 16px",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,boxShadow:C.shadowSm,display:"flex",alignItems:"center",gap:12,textDecoration:"none",cursor:"pointer",flexShrink:0}}>
+          <div style={{width:36,height:36,borderRadius:10,background:C.primaryLight,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+            <Icon name="card" size={18} style={{color:C.primary}} />
+          </div>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontSize:13,fontWeight:700,color:C.text}}>Pay rent</div>
+            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.45,marginTop:1}}>Sign in to the Resident Center to pay</div>
+          </div>
+          <Icon name="caretRight" size={16} style={{color:C.faint}} />
+        </a>
+      )}
       <NotificationSetting />
       {role==="owner" && <OwnerBalanceBlock balance={ownerBalance} />}
       {canViewAs && (

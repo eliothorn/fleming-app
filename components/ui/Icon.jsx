@@ -77,6 +77,9 @@ const P = {
   info: (
     <><circle cx="12" cy="12" r="8.6" /><path d="M11.2 11.2h1v4.6h1" /><circle cx="11.9" cy="8.2" r=".95" fill="currentColor" stroke="none" /></>
   ),
+  card: (
+    <><rect x="3.4" y="5.6" width="17.2" height="12.8" rx="1.8" /><path d="M3.4 9.8h17.2M7 14.6h3.2" /></>
+  ),
   grid: (
     <><rect x="3.8" y="3.8" width="7" height="7" rx="1.2" /><rect x="13.2" y="3.8" width="7" height="7" rx="1.2" /><rect x="3.8" y="13.2" width="7" height="7" rx="1.2" /><rect x="13.2" y="13.2" width="7" height="7" rx="1.2" /></>
   ),
