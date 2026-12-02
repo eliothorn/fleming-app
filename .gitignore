@@ -46,3 +46,11 @@ vercel-env.txt
 # App Store Connect API private key: never commit this
 *.p8
 AuthKey.p8
+
+# Google Play upload key and anything signed with it: never commit these (the
+# repo is public). Losing the upload key is recoverable through Play App Signing;
+# leaking it is not.
+*.jks
+*.keystore
+*.aab
+*.apk

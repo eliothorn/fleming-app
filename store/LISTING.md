@@ -179,33 +179,121 @@ it keeps real people's data out of the review.
 
 ## 7. Google Play Console
 
+Account: an **organization** account for D'Angelo Realty Group, Inc. (decided
+2026-12-02), D-U-N-S 084866185 from the Apple enrollment. Organization accounts
+are exempt from the 12-testers-for-14-days closed test that Google imposes on
+personal accounts made after 13 Nov 2023. The legal name and address on the
+Google payments profile must match the D-U-N-S record exactly, or Google gives
+28 days to fix it before removing the app.
+
+### Store listing
+
 | Field | Value |
 |---|---|
 | App name (30) | `Stephen Fleming Realty` |
 | Short description (80) | `Report repairs, track requests and see your lease. For Stephen Fleming Realty.` |
-| Full description (4000) | Same text as the App Store description above |
 | Category | Business |
-| Contact email | inspections@dangelore.com |
+| Contact email (shown publicly) | inspections@dangelore.com |
+| Website | `https://www.flemingrealty.org` |
 | Privacy policy | `https://www.flemingrealty.org/privacy` |
-| Content rating | Complete the IARC questionnaire; every answer is "No"; result is Everyone |
-| Target audience | 18 and over (it is a tenancy tool, not for children) |
-| Ads | No |
+| App icon | `store/play/icon-512.png` (512 × 512) |
+| Feature graphic | `store/play/feature-graphic.png` (1024 × 500) |
+| Phone screenshots | `store/play/screenshots/` (1080 × 1920; Play rejects anything longer than 2:1, so the 19.5:9 iPhone sets cannot be reused) |
 
-**Data safety** (mirrors the Apple label):
+**Full description** (4000). Differs from the App Store text in one place: the
+Android build does not offer notifications yet (no Firebase project), so it
+does not promise one at each step.
 
-| Data | Collected | Shared | Purpose |
-|---|---|---|---|
-| Name, Email, Phone, Address | Yes | No | App functionality |
-| Photos | Yes | No | App functionality |
-| Financial info (balances) | Yes | No | App functionality |
+> The Stephen Fleming Realty app puts your rental in your pocket.
+>
+> RESIDENTS
+> Report a maintenance problem in a few taps and attach a photo so the office
+> sees exactly what you see. Follow it from reported to scheduled to done. See
+> your lease, your balance and who to call, and open the Resident Center to pay
+> rent.
+>
+> OWNERS
+> See the properties you own, what's open on each of them, and your account
+> balance held by the office.
+>
+> CONTRACTORS
+> Jobs assigned to you, with the address, the unit, entry notes and a photo of
+> the problem, so you turn up knowing what you're walking into.
+>
+> OFFICE STAFF
+> The whole portfolio at a glance: urgent, open and completed work across every
+> property, contractor assignment, inspections with photo reports, and a map of
+> where today's work is.
+>
+> Everything in the app is the same system the office runs on, so a request made
+> here is the same request the office sees, with nothing to re-key and nothing
+> lost between a phone call and a ticket.
+>
+> Sign-in is by a code sent to your email. There is no password to remember.
+> Use the email address the office has on file for you.
+>
+> This app is for tenants, owners, contractors and staff of Stephen Fleming
+> Realty (D'Angelo Realty Group, Inc.), Mechanicsburg, PA.
 
-Data is encrypted in transit (HTTPS throughout) and users can request deletion
-in-app (Profile > Delete my account). Tick both.
+### App content (Policy > App content)
 
-**Screenshots:** phone 1080 × 1920 minimum, at least 2; a 1024 × 500 feature
-graphic is mandatory. The same five screens as iOS, at Android's size.
+| Form | Answer |
+|---|---|
+| Privacy policy | `https://www.flemingrealty.org/privacy` |
+| Ads | No ads |
+| App access | All or some functionality is restricted. Give the review account below |
+| Content rating (IARC) | Category: Utility, Productivity, Communication or Other. Violence, sexuality, language, drugs, gambling: all No. "Can users interact or exchange content?" **Yes**: residents' requests and photos reach office staff and contractors. Nothing is shared publicly. "Shares user location?" No. Expected result: Everyone / PEGI 3 with a "Users Interact" note |
+| Target audience | 18 and over only |
+| News app | No |
+| Government app | No |
+| Financial features | My app doesn't provide any financial features (the Pay rent link opens Buildium's own site; no payment happens in the app) |
+| Health | No health features |
+| Advertising ID | No (no ads or analytics SDK; confirm the merged manifest has no `AD_ID` permission) |
 
-**Play still needs:** the $25 developer account, the upload keystore created and
-added to Codemagic as `fleming_upload_keystore`, and a D-U-N-S check for the
-organisation account, which already exists (084866185) from the Apple
-enrollment.
+**App access, review instructions** (password in `.env.local` as `ASC_DEMO_PASSWORD`, the same account Apple uses):
+
+> This app is for tenants, owners, contractors and staff of a property
+> management company in Pennsylvania. Accounts are matched to the company's
+> records by email, so please use this review account.
+>
+> On the sign-in screen tap "Sign in with a password instead" and enter:
+> Email: appreview@flemingrealty.org
+> Password: (from .env.local)
+>
+> The account is a resident with fictional data. Try Home > Report an issue >
+> Add a photo (camera or photo library), and Profile > Delete my account.
+
+**Data safety:**
+
+| Data type (Play's names) | Collected | Shared | Optional? | Purpose |
+|---|---|---|---|---|
+| Personal info: Name | Yes | No | Required | App functionality, Account management |
+| Personal info: Email address | Yes | No | Required | App functionality, Account management |
+| Personal info: Phone number | Yes | No | Optional | App functionality |
+| Personal info: Address | Yes | No | Required | App functionality |
+| Financial info: Other financial info (rent, balances) | Yes | No | Required | App functionality |
+| Photos and videos: Photos | Yes | No | Optional | App functionality |
+| App activity: Other user-generated content (maintenance requests) | Yes | No | Optional | App functionality |
+
+- Encrypted in transit: **Yes** (HTTPS throughout).
+- Users can request deletion: **Yes**. In-app at Profile > Delete my account.
+- **Delete account URL** (required separately, must work without the app):
+  `https://www.flemingrealty.org/support#delete-account`
+- "Shared" means sent to a third party. Buildium, Supabase and Vercel process
+  data on the company's behalf, which Google counts as service providers, not
+  sharing.
+
+### Build and signing
+
+- `applicationId` `com.dangelore.flemingrealty`, `targetSdk` 36, `minSdk` 24.
+- Enrol in **Play App Signing** (the default). Google holds the app signing
+  key; we only hold the upload key, which Google can reset if it is lost.
+- Upload keystore: `fleming-app/upload-keystore.jks` (gitignored, never commit:
+  the repo is public), alias and passwords in `.env.local` as
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`.
+  Back the file up somewhere other than this laptop.
+- Local build: `store/android-build.sh` (reads `.env.local`, signs, writes the
+  `.aab`). Codemagic's `android-play` workflow is the alternative.
+- Notifications are hidden on Android (`lib/pushClient.js`, state `hidden`)
+  until there is a Firebase project, `android/app/google-services.json`, and an
+  FCM sender in `lib/push.js`. Without Firebase, the push plugin crashes the app.

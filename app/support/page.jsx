@@ -93,9 +93,15 @@ export default function Support() {
             </Q>
           </Section>
 
+          {/* id: Google Play asks for a web address where people can request
+              deletion without having the app installed, and this is it. */}
           <Section title="Your account">
+            <div id="delete-account" />
             <Q q="How do I delete my account?">
               Open <strong>Profile</strong> in the app and choose <strong>Delete my account</strong>. Your login is removed straight away.
+              You don&apos;t need the app installed to do this: sign in at{" "}
+              <a href="/login" style={{ color: C.navy, fontWeight: 600 }}>flemingrealty.org</a> in any web browser and do the same
+              from Profile there.
               Your tenancy records stay with the office, as they're required to keep them; see the{" "}
               <a href="/privacy" style={{ color: C.navy, fontWeight: 600 }}>privacy policy</a> for what's kept and why.
             </Q>

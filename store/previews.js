@@ -61,14 +61,17 @@ const PLATES = [
 
 const dataUri = (p) => "data:image/png;base64," + fs.readFileSync(p).toString("base64");
 
-function html(plate, shotPath, W, H) {
+function html(plate, shotPath, W, H, opts = {}) {
   const k = W / 1290; // every measurement below is authored against the 6.7" canvas
+  // Where the phone starts, in 6.7" units. Play's 9:16 canvas is shorter than
+  // the iPhone's, so it raises the phone to keep the same share of the screen.
+  const top = opts.deviceTop || 800;
   const px = (n) => (n * k).toFixed(2) + "px";
   const subEl = plate.sub ? `<p class="sub">${plate.sub}</p>` : "";
   const subAbove = plate.sub && !plate.subBelow ? subEl : "";
   // A drawing set ends with the seal. The mark closes the strip, on the
   // one plate whose screen is short enough to leave room for it.
-  const markEl = plate.mark ? `<img class="mark" src="${dataUri(MARK)}" alt="">` : "";
+  const markEl = plate.mark && !opts.noMark ? `<img class="mark" src="${dataUri(MARK)}" alt="">` : "";
   const subBelow = plate.sub && plate.subBelow ? subEl : "";
 
   return `<!doctype html><html><head><meta charset="utf-8">
@@ -137,7 +140,7 @@ function html(plate, shotPath, W, H) {
   /* The phone is cropped like a detail view: it runs off the bottom edge, so
      no dead space below the content and no floating tab bar in a void. */
   .device{
-    position:absolute;left:50%;top:${px(800)};
+    position:absolute;left:50%;top:${px(top)};
     transform:translateX(-50%);
     width:${px(1120)};height:${px(plate.deviceH || 2000)};
     border-radius:${px(66)} ${px(66)} ${px(plate.whole ? 66 : 0)} ${px(plate.whole ? 66 : 0)};
@@ -156,7 +159,7 @@ function html(plate, shotPath, W, H) {
   }
   .device + .sub{
     position:absolute;left:${px(84)};right:${px(84)};
-    top:${px(800 + (plate.deviceH || 2000) + 72)};
+    top:${px(top + (plate.deviceH || 2000) + 72)};
     margin:0;max-width:none;
   }
 </style></head><body>
@@ -176,18 +179,24 @@ function html(plate, shotPath, W, H) {
 (async () => {
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--force-device-scale-factor=1"] });
   // Each canvas matches its source capture exactly, so nothing is resampled.
-  const CANVASES = [["iphone-6.7", 1290, 2796], ["iphone-6.5", 1242, 2688]];
-  for (const [dir, W, H] of CANVASES) {
-    fs.mkdirSync(path.join(OUT, dir), { recursive: true });
+  // Google Play: 9:16 at 1080 x 1920. Play rejects screenshots more than twice
+  // as long as they are wide, so the 19.5:9 iPhone plates cannot be reused.
+  // Same captures, scaled down; no seal, which has no room under the short
+  // screen on this canvas. Written to store/play/screenshots.
+  const PLAY = { out: path.join(__dirname, "play", "screenshots"), deviceTop: 680, noMark: true };
+  const CANVASES = [["iphone-6.7", 1290, 2796], ["iphone-6.5", 1242, 2688], ["iphone-6.7", 1080, 1920, PLAY]];
+  for (const [dir, W, H, opts = {}] of CANVASES) {
+    const outDir = opts.out || path.join(OUT, dir);
+    fs.mkdirSync(outDir, { recursive: true });
     for (const plate of PLATES) {
       const page = await browser.newPage();
       await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
-      await page.setContent(html(plate, path.join(SHOTS, dir, plate.file), W, H), { waitUntil: "networkidle0" });
+      await page.setContent(html(plate, path.join(SHOTS, dir, plate.file), W, H, opts), { waitUntil: "networkidle0" });
       await page.evaluate(() => document.fonts.ready);
-      const out = path.join(OUT, dir, plate.file);
+      const out = path.join(outDir, plate.file);
       await page.screenshot({ path: out, type: "png" });
       await page.close();
-      console.log("  " + dir + "/" + plate.file);
+      console.log("  " + path.relative(__dirname, out));
     }
   }
   await browser.close();

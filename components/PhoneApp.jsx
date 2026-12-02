@@ -1638,7 +1638,7 @@ function NotificationSetting() {
     setBusy(false);
   };
 
-  if(state===null) return null;
+  if(state===null||state==="hidden") return null;
 
   const on = devices>0 && (state==="on"||state==="native");
   const blocked = state==="blocked";
