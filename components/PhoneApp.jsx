@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, createContext, useContext } from "react";
 import Icon from "@/components/ui/Icon";
 import PhotoCapture, { StoredPhoto } from "@/components/ui/PhotoCapture";
+import { onAndroidBack, minimizeNativeApp } from "@/lib/native";
 
 // Live Buildium data that deep children need without threading props through
 // every screen: the real vendor roster (100+, vs the 5-company demo list) and
@@ -3363,6 +3364,21 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   // Role switching now re-authenticates as the seeded role account (demo only) and
   // reloads scoped data. In live mode a user has one role, so this is disabled.
   const handleSetRole= (r) => { if (canViewAs && onViewAs) onViewAs(r); };
+
+  // Android's Back button does what each screen's own back link does, and from
+  // Home it puts the app in the background. Read through a ref so the one
+  // listener always sees the current screen.
+  const backRef = useRef(null);
+  backRef.current = () => {
+    switch (screen) {
+      case "home":      minimizeNativeApp(); return;
+      case "assign":    setScreen("detail"); return;
+      case "templates": setScreen("inspection"); return;
+      case "detail": case "inspection": case "neworder": setScreen("orders"); return;
+      default:          handleNav("home");
+    }
+  };
+  useEffect(() => onAndroidBack(() => backRef.current?.()), []);
 
   // Writes were fire-and-forget: the optimistic change stayed on screen and any
   // server error was swallowed, so a resident could be shown "request submitted"
