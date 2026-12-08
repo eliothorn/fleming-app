@@ -67,6 +67,23 @@ export async function POST(request) {
   delete input.photo;
   delete input.photos;
 
+  // The description is what the office and the vendor work from: Buildium
+  // copies it into the work order. A request with only a title ("Leaking") is
+  // not actionable, so it is refused here as well as in the form. The filler
+  // line older versions of the form sent in place of a description counts as
+  // empty.
+  const notes = typeof input.notes === "string" ? input.notes.trim() : "";
+  if (notes.length < 10 || notes === "New work order submitted via app.") {
+    return NextResponse.json(
+      { error: "Please describe the problem in a sentence or two, so the office knows what needs doing." },
+      { status: 400 }
+    );
+  }
+  input.notes = notes;
+  // Photos live in the app, not in Buildium, so the office is told they exist.
+  // Set here from the validated list, never from the browser.
+  input.photoCount = photos.length;
+
   try {
     setWriteActor({ email: me.email, role: me.role });
     const order = await buildium(me).createOrder(input);

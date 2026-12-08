@@ -2429,9 +2429,15 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
     return ()=>{ alive=false; };
   },[propertyId,isResident]);
 
+  // The description is what the office and the vendor actually work from:
+  // Buildium copies it into the work order. It used to be optional and sat at the
+  // bottom, so requests reached the office as a bare title like "Leaking" plus a
+  // filler line. A short floor, because "Leaking" is a title, not a description.
+  const DETAILS_MIN = 10;
+  const detailsOk = notes.trim().length >= DETAILS_MIN;
   const canSubmit = isResident
-    ? Boolean(title.trim() && unit.trim() && address && category && urgency)
-    : Boolean(title.trim() && selectedProperty && tenancy && category && urgency);
+    ? Boolean(title.trim() && detailsOk && unit.trim() && address && category && urgency)
+    : Boolean(title.trim() && detailsOk && selectedProperty && tenancy && category && urgency);
 
   const submit = async () => {
     if (!canSubmit || saving) return;
@@ -2447,7 +2453,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
       reported: "Just now",
       category,
       residentName: isResident ? (me?.entity?.name || me?.email || null) : (tenancy?.tenantName || null),
-      notes: notes.trim() || "New work order submitted via app.",
+      notes: notes.trim(),
       // Already uploaded by PhotoCapture; the route links the paths to the ticket.
       photos,
       // Buildium files a maintenance request against a lease and the tenant
@@ -2524,6 +2530,26 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
         <div>
           <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Issue title <span style={{color:C.urgent.text}}>*</span></div>
           <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. HVAC not cooling, Leaking faucet..." style={{width:"100%",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px",fontSize:13.5,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",boxSizing:"border-box"}} />
+        </div>
+
+        {/* The details. Straight under the title because this is the part the
+            vendor reads; Buildium copies it into the work order. */}
+        <div>
+          <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>{isResident?"Describe the problem":"Work to be done"} <span style={{color:C.urgent.text}}>*</span></div>
+          <textarea
+            value={notes}
+            onChange={e=>setNotes(e.target.value)}
+            placeholder={isResident
+              ? "What's wrong, where in your home, and when it started. e.g. The kitchen sink drips under the cabinet, since Monday."
+              : "What the vendor needs to do, e.g. Replace the leaking supply line under the kitchen sink."}
+            rows={4}
+            style={{width:"100%",border:`1px solid ${notes.trim()&&!detailsOk?C.pending.border:C.border}`,borderRadius:12,padding:"12px 14px",fontSize:13,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",resize:"none",boxSizing:"border-box"}}
+          />
+          <div style={{fontSize:11,color:notes.trim()&&!detailsOk?C.pending.text:C.faint,marginTop:5,lineHeight:1.4}}>
+            {notes.trim()&&!detailsOk
+              ? "A little more detail, please. A sentence or two is plenty."
+              : (isResident?"This goes to the vendor, so the more specific the better.":"This is copied into the work order the vendor sees.")}
+          </div>
         </div>
 
         {/* Property + Unit. A resident's are prefilled from their own lease, so
@@ -2621,7 +2647,6 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
           </div>
         </div>
 
-        {/* Notes */}
         {/* The photos of the problem. Optional, but they are the single most
             useful thing a resident can add, and the App Store build's camera is
             here. Plural, because a leak and the ceiling stain under it are two
@@ -2629,11 +2654,6 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
         <div>
           <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Photos <span style={{fontWeight:500,textTransform:"none",letterSpacing:0}}>(optional)</span></div>
           <PhotoCapture kind="request" label="Add photos of the problem" multiple value={photos} onChange={(paths)=>setPhotos(paths||[])} disabled={saving} />
-        </div>
-
-        <div>
-          <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Additional notes</div>
-          <textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Any extra context for the vendor..." rows={3} style={{width:"100%",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px",fontSize:13,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",resize:"none",boxSizing:"border-box"}} />
         </div>
 
         {failed && (
