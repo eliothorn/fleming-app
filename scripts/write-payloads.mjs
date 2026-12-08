@@ -272,8 +272,12 @@ console.log("\nAssigning a contractor");
   const res = await realBuildium.assignVendor(withWo.Id, 1195848);
   check("assignment is a work-order write, not a task write", /\/workorders/.test(res.path), res.path);
   check("carries the vendor", res.payload.VendorId === 1195848);
-  check("entry permission is Unknown, never an assumed Yes", res.payload.EntryAllowed === "Unknown",
-    `got ${res.payload.EntryAllowed}`);
+  // Only a NEW work order has entry permission set by the app. When the newest
+  // request already has one (live data moves), the PUT keeps whatever the office
+  // chose, which the reassignment checks below cover.
+  check("entry permission is Unknown, never an assumed Yes",
+    res.method !== "POST" || res.payload.EntryAllowed === "Unknown",
+    `${res.method}: got ${res.payload.EntryAllowed}`);
   if (res.method === "POST") {
     check("a new work order is linked to its task", res.payload.TaskId === withWo.Id);
   }
@@ -325,6 +329,30 @@ console.log("\nAssigning a contractor");
       (res.method === "POST" && res.payload.TaskId === old.Id) || (res.method === "PUT" && /\/workorders\/\d+$/.test(res.path)),
       `${res.method} ${res.path}`);
   }
+}
+
+// The blank-work-details auto-fill. It edits work orders nobody in the app
+// touched, so the bar is: the record goes back exactly as it was read, with the
+// details filled and nothing else different.
+{
+  const run = await realBuildium.fillBlankWorkDetails({ preview: true });
+  check("auto-fill: with writes off, nothing is sent", run.filled.every((f) => f.dryRun === true));
+  const want = ["ChargeableTo","EntryAllowed","EntryContactIds","EntryNotes","InvoiceNumber","LineItems","Title","VendorId","VendorNotes","WorkDetails"];
+  for (const f of run.filled.slice(0, 3)) {
+    const wo = await buildiumRequest(`/workorders/${f.workOrderId}`);
+    const p = f.payload;
+    const label = `auto-fill WO ${f.workOrderId}`;
+    check(`${label}: sends exactly the documented fields`, eq(Object.keys(p).sort(), want), Object.keys(p).sort().join(","));
+    check(`${label}: only fills a blank`, !String(wo.WorkDetails || "").trim());
+    check(`${label}: details are the request's words`, /^Tenant notes: {2}\S/.test(p.WorkDetails), p.WorkDetails.slice(0, 40));
+    check(`${label}: vendor kept`, p.VendorId === (wo.VendorId ?? null));
+    check(`${label}: title kept`, p.Title === (wo.Title ?? null));
+    check(`${label}: entry permission kept`, p.EntryAllowed === (wo.EntryAllowed || "Unknown"));
+    check(`${label}: entry contacts kept`, eq(p.EntryContactIds, (wo.EntryContacts || []).map((c) => c.Id)));
+    check(`${label}: no line items to lose`, (wo.LineItems || []).length === 0 && eq(p.LineItems, []));
+  }
+  check("auto-fill: never fills a finished work order",
+    run.filled.every((f) => !["Completed", "Closed", "Cancelled", "Canceled"].includes(String(f.status || ""))));
 }
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

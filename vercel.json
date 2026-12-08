@@ -1,0 +1,100 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 0 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 1 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 2 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 3 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 4 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 5 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 6 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 7 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 8 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 9 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 10 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 11 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 12 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 13 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 14 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 15 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 16 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 17 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 18 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 19 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 20 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 21 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 22 * * *"
+    },
+    {
+      "path": "/api/cron/fill-work-details",
+      "schedule": "20 23 * * *"
+    }
+  ]
+}
