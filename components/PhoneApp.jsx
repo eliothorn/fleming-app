@@ -2383,10 +2383,14 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
   const {syncs=true} = useLive();
   const isResident = role==="resident";
   const residentUnit = me?.entity?.unit && me.entity.unit !== "Pending assignment" ? me.entity.unit : "";
-  const residentAddr = me?.entity?.address && me.entity.address !== "—" ? me.entity.address : "";
+  const residentAddr = me?.entity?.address && !["—","-"].includes(me.entity.address) ? me.entity.address : "";
+  // A resident's request is filed against their own lease by the server, from
+  // their session, whatever this screen says. So they are shown their home
+  // rather than asked to pick it: the picker they used to get listed property
+  // names that didn't always match their own address, and one resident had to
+  // choose a stranger's building and explain in capitals that theirs was missing.
+  const residentLinked = me?.entity?.leaseId != null;
   const [title,setTitle]       = useState("");
-  const [unit,setUnit]         = useState(isResident?residentUnit:"");
-  const [address,setAddress]   = useState(isResident?residentAddr:"");
   const [category,setCategory] = useState("");
   const [urgency,setUrgency]   = useState("");
   const [notes,setNotes]       = useState("");
@@ -2406,11 +2410,6 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
 
   const categories = ["HVAC","Plumbing","Electrical","Security","General","Inspection","Move-out","Landscaping"];
   const urgencies  = [{key:"urgent",label:"Urgent — same day",color:C.urgent},{key:"pending",label:"Standard — within 3 days",color:C.pending},{key:"scheduled",label:"Can wait — schedule it",color:C.scheduled}];
-  // Real portfolios have hundreds of properties; a 3-item hardcoded list made it
-  // impossible to file a work order against any actual address.
-  const addresses = (properties?.length
-    ? [...new Set(properties.map(p=>p.name).filter(Boolean))].sort((a,b)=>a.localeCompare(b))
-    : ["214 Walnut St","330 Pine Ave","812 Market St"]);
   // Staff pick by id, because the occupancy lookup is keyed on it.
   const propertyOptions = (properties||[])
     .filter(p=>p&&p.name!=null&&p.id!=null)
@@ -2436,7 +2435,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
   const DETAILS_MIN = 10;
   const detailsOk = notes.trim().length >= DETAILS_MIN;
   const canSubmit = isResident
-    ? Boolean(title.trim() && detailsOk && unit.trim() && address && category && urgency)
+    ? Boolean(title.trim() && detailsOk && category && urgency)
     : Boolean(title.trim() && detailsOk && selectedProperty && tenancy && category && urgency);
 
   const submit = async () => {
@@ -2446,8 +2445,8 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
     const newOrder = {
       id: `WO-${String(Math.floor(Math.random()*9000)+1000)}`,
       title: title.trim(),
-      unit: isResident ? unit.trim() : (tenancy?.unitNumber ? `Unit ${tenancy.unitNumber}` : ""),
-      address: isResident ? address : (selectedProperty?.name || ""),
+      unit: isResident ? residentUnit : (tenancy?.unitNumber ? `Unit ${tenancy.unitNumber}` : ""),
+      address: isResident ? residentAddr : (selectedProperty?.name || ""),
       status: urgency,
       vendorId: null,
       reported: "Just now",
@@ -2552,25 +2551,31 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
           </div>
         </div>
 
-        {/* Property + Unit. A resident's are prefilled from their own lease, so
-            they keep the simple pair. Staff are filing on someone else's behalf,
-            and Buildium refuses a maintenance request that doesn't name a lease
-            and the tenant raising it — so they pick a real occupied unit rather
-            than typing free text that would be rejected. */}
+        {/* Where. A resident is shown their own home from their lease; there is
+            nothing to pick. Staff are filing on someone else's behalf, and
+            Buildium refuses a maintenance request that doesn't name a lease and
+            the tenant raising it, so they pick a real occupied unit rather than
+            typing free text that would be rejected. */}
         {isResident ? (
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-          <div>
-            <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Property <span style={{color:C.urgent.text}}>*</span></div>
-            <select value={address} onChange={e=>setAddress(e.target.value)} style={{width:"100%",border:`1px solid ${address?C.primary:C.border}`,borderRadius:12,padding:"12px 10px",fontSize:13,fontFamily:"inherit",color:address?C.text:C.faint,outline:"none",background:"#fff",appearance:"none"}}>
-              <option value="">Select...</option>
-              {addresses.map(a=><option key={a} value={a}>{a}</option>)}
-            </select>
-          </div>
-          <div>
-            <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Unit <span style={{color:C.urgent.text}}>*</span></div>
-            <input value={unit} onChange={e=>setUnit(e.target.value)} placeholder="e.g. Unit 4B" style={{width:"100%",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 10px",fontSize:13,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",boxSizing:"border-box"}} />
-          </div>
-        </div>
+          residentLinked ? (
+            <div>
+              <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Your home</div>
+              <div style={{display:"flex",alignItems:"center",gap:10,padding:"11px 13px",borderRadius:12,background:"#fff",border:`1px solid ${C.border}`}}>
+                <Icon name="building" size={17} style={{color:C.primary,flexShrink:0}} />
+                <span style={{fontSize:13,color:C.text,lineHeight:1.4,overflowWrap:"anywhere"}}>
+                  {[residentAddr, residentUnit].filter(Boolean).join(", ") || "The home on your lease"}
+                </span>
+              </div>
+              <div style={{fontSize:11,color:C.faint,marginTop:5,lineHeight:1.4}}>Filed against your lease automatically.</div>
+            </div>
+          ) : (
+            <div style={{display:"flex",alignItems:"flex-start",gap:10,padding:"11px 13px",borderRadius:12,background:C.pending.bg,border:`1px solid ${C.pending.border}`}}>
+              <Icon name="warning" size={17} style={{color:C.pending.text,marginTop:1,flexShrink:0}} />
+              <span style={{fontSize:11.5,color:C.pending.text,fontWeight:600,lineHeight:1.4}}>
+                Your account isn&apos;t linked to your home yet, so a request can&apos;t reach the office from the app. <CallOffice label="Call Stephen Fleming Realty" /> and they can link it.
+              </span>
+            </div>
+          )
         ) : (
         <>
           <div>
