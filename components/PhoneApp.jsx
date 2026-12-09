@@ -2435,7 +2435,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
   const DETAILS_MIN = 10;
   const detailsOk = notes.trim().length >= DETAILS_MIN;
   const canSubmit = isResident
-    ? Boolean(title.trim() && detailsOk && category && urgency)
+    ? Boolean(residentLinked && title.trim() && detailsOk && category && urgency)
     : Boolean(title.trim() && detailsOk && selectedProperty && tenancy && category && urgency);
 
   const submit = async () => {
@@ -2672,7 +2672,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
         )}
 
         <button onClick={submit} disabled={!canSubmit||saving} style={{width:"100%",background:canSubmit&&!saving?C.primary:"#E5E1D8",color:canSubmit&&!saving?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:canSubmit&&!saving?"pointer":"default",fontFamily:"inherit"}}>
-          {saving ? "Sending…" : canSubmit ? (isResident?"Send request →":"Create work order →") : "Fill in required fields"}
+          {saving ? "Sending…" : canSubmit ? (isResident?"Send request →":"Create work order →") : (isResident && !residentLinked ? "Call the office to link your home" : "Fill in required fields")}
         </button>
       </div>
     </div>
