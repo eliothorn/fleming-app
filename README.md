@@ -72,7 +72,8 @@ Key files:
 1. Create a free project at https://supabase.com.
 2. In the SQL editor, run `supabase/schema.sql` (creates the `profiles` table +
    the trigger that assigns a role by matching the new user's email), then
-   `supabase/sessions.sql` (the `app_sessions` table).
+   `supabase/sessions.sql` (the `app_sessions` table), then `supabase/messages.sql`
+   (chat and announcements; until it is run, Messages says it isn't switched on).
 
    **`sessions.sql` is required before deploying.** Sessions were previously held
    in server memory, which works on one long-lived process but breaks on

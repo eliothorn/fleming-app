@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
 import { saveSubscription, saveNativeToken, removeSubscription, countSubscriptions, pushConfigured } from "@/lib/push";
+import { apnsConfigured } from "@/lib/apns";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,8 @@ export async function GET(request) {
   return NextResponse.json({
     configured: pushConfigured(),
     devices: await countSubscriptions(me.id),
+    // Whether the iPhone app can actually be sent anything yet.
+    iphoneReady: apnsConfigured(),
   });
 }
 

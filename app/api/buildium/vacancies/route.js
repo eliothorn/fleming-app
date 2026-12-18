@@ -1,9 +1,6 @@
-// Units a resident could move into.
-//
-// Signed-in users only — this is the office's marketing list, not public. It is
-// deliberately limited to units the office has put a rent against; a unit merely
-// lacking a lease is usually mid-turnover, not available, and listing those
-// would generate enquiries about flats nobody is letting.
+// What the office is advertising to rent: the same listings as
+// flemingrealty.net/rentals, which is public. Signed-in users only, because the
+// app has no public pages of its own to show it on.
 import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";

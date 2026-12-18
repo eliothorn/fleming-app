@@ -1,8 +1,8 @@
 "use client";
-import { useState, useEffect, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useRef, useCallback, createContext, useContext } from "react";
 import Icon from "@/components/ui/Icon";
 import PhotoCapture, { StoredPhoto } from "@/components/ui/PhotoCapture";
-import { onAndroidBack, minimizeNativeApp } from "@/lib/native";
+import { onAndroidBack, minimizeNativeApp, attachNativePushHandlers } from "@/lib/native";
 
 // Live Buildium data that deep children need without threading props through
 // every screen: the real vendor roster (100+, vs the 5-company demo list) and
@@ -47,7 +47,11 @@ const C = {
 // from the balance on Home and, always, from Profile. The office's Buildium
 // address changed from dangelo-realty to fleming-realty by 2026-12-18; the old
 // one now only shows "invalid account".
-const RESIDENT_PORTAL_URL = "https://fleming-realty.managebuilding.com/Resident/portal/login";
+//
+// This is Buildium's "new payment" form rather than its front door. Someone
+// still signed in there lands on the form; anyone else gets the same sign-in
+// page, which then carries them on to the form instead of to a dashboard.
+const PAY_URL = "https://fleming-realty.managebuilding.com/Resident/portal/payments/new";
 
 // Role colours drawn from the brand palette rather than arbitrary hues. Every
 // pairing below was contrast-checked: white initials on the avatar colour and
@@ -270,7 +274,7 @@ const NavBar = ({active,onNav,role,unread=0}) => {
   const p = ROLES[role];
   const items = [{id:"home",icon:p.homeIcon,label:"Home"},{id:"orders",icon:"wrench",label:"Orders"},{id:"messages",icon:"chat",label:"Messages",badge:unread},{id:"profile",icon:"user",label:"Profile"}];
   return (
-    <div className="fl-safe-bottom" style={{background:"#fff",borderTop:`1px solid ${C.border}`,boxShadow:"0 -4px 16px rgba(16,24,40,0.05)",display:"grid",gridTemplateColumns:"repeat(4,1fr)",padding:"8px 0 18px",flexShrink:0}}>
+    <div className="fl-safe-bottom fl-nav" style={{background:"#fff",borderTop:`1px solid ${C.border}`,boxShadow:"0 -4px 16px rgba(16,24,40,0.05)",display:"grid",gridTemplateColumns:"repeat(4,1fr)",padding:"8px 0 18px",flexShrink:0}}>
       {items.map(it=>{
         const on = active===it.id;
         return (
@@ -279,7 +283,7 @@ const NavBar = ({active,onNav,role,unread=0}) => {
           {/* Active tab reads through weight + colour, not a second colour system. */}
           <div style={{position:"relative",display:"flex"}}>
             <Icon name={it.icon} size={21} strokeWidth={on?2.1:1.75} style={{color:on?C.primary:C.faint}} />
-            {/* Count of open jobs whose conversation hasn't been opened yet. */}
+            {/* Chats with something new in them. */}
             {it.badge>0&&(
               <span style={{position:"absolute",top:-5,right:-9,minWidth:16,height:16,padding:"0 4px",borderRadius:9,background:"#DC2626",color:"#fff",fontSize:9.5,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",border:"1.5px solid #fff",boxSizing:"border-box"}}>
                 {it.badge>99?"99+":it.badge}
@@ -296,9 +300,7 @@ const NavBar = ({active,onNav,role,unread=0}) => {
 };
 
 // ── EMPLOYEE HOME ─────────────────────────────────────────────────────────────
-function EmployeeHome({me,orders,onNav,onOrder,role,setRole}) {
-  const {vendors=[]}=useLive();
-  const vendorCount=vendors.length;
+function EmployeeHome({me,orders,onNav,onOrder,onMessage,role,setRole}) {
   const urgent=orders.filter(o=>o.status==="urgent");
   const open=orders.filter(o=>["urgent","pending","scheduled"].includes(o.status));
   const done=orders.filter(o=>o.status==="done");
@@ -358,8 +360,7 @@ function EmployeeHome({me,orders,onNav,onOrder,role,setRole}) {
           {icon:"wrench",label:"New work order",sub:"Log maintenance",cb:()=>onNav("orders")},
           {icon:"clipboard",label:"Inspections",sub:"Reports & photos",cb:()=>onNav("inspections")},
           {icon:"pin",label:"Map",sub:"Where the work is",cb:()=>onNav("map")},
-          // Named the demo vendor regardless of the real roster (100+ live).
-          {icon:"chat",label:"Message vendor",sub:vendorCount?`${vendorCount} on file`:"Vendor directory",cb:()=>onNav("messages")},
+          {icon:"users",label:"Message everyone",sub:"Or pick who gets it",cb:()=>onMessage({announce:true})},
           {icon:"chart",label:"Owner report",sub:"Email an owner",cb:()=>onNav("ownerreport")},
           {icon:"envelope",label:"Invite residents",sub:"Roll out the app",cb:()=>onNav("rollout")},
         ].map(q=>(
@@ -375,7 +376,42 @@ function EmployeeHome({me,orders,onNav,onOrder,role,setRole}) {
 }
 
 // ── RESIDENT HOME ─────────────────────────────────────────────────────────────
-function ResidentHome({me,api,orders,onOrder,onCreated,onNav,submissionsReachOffice=true,balance=null,role,setRole}) {
+// Rent, at the top of the screen and one tap from Buildium's payment form.
+//
+// Paying happens in Buildium's Resident Center, which already handles it. Taking
+// rent here would mean card data and, in the US, likely money-transmitter
+// licensing: a lot of exposure to rebuild something that works.
+//
+// The button is always here, whatever the balance: people pay early, and a
+// balance that couldn't be loaded is exactly when someone needs the way in.
+// null means "we could not determine it" and is never shown as $0.00, because
+// telling somebody in arrears they owe nothing is the worst thing this could do.
+function PayCard({balance,email,onMessageOffice}) {
+  const owes=Boolean(balance&&balance.total>0);
+  return (
+    <div style={{margin:"16px 16px 0",background:"#fff",borderRadius:18,padding:"16px",border:`1px solid ${C.border}`,boxShadow:C.shadowSm,flexShrink:0}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12}}>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:10,fontWeight:700,letterSpacing:".14em",textTransform:"uppercase",color:C.faint,marginBottom:4}}>{balance?"Balance due":"Rent"}</div>
+          <div style={{fontSize:balance?24:15,fontWeight:700,color:owes?C.urgent.text:C.text,lineHeight:1.15}}>
+            {balance?money(balance.total):"Balance not available"}
+          </div>
+        </div>
+        <a href={PAY_URL} target="_blank" rel="noopener noreferrer"
+           style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8,background:C.primary,color:"#fff",fontSize:15,fontWeight:700,padding:"0 22px",minHeight:50,borderRadius:14,textDecoration:"none",boxShadow:C.shadowBrand,whiteSpace:"nowrap",cursor:"pointer"}}>
+          <Icon name="card" size={18} style={{color:C.gold}} />{owes?"Pay now":"Pay rent"}
+        </a>
+      </div>
+      <div style={{fontSize:11.5,color:C.faint,marginTop:12,lineHeight:1.5}}>
+        Opens your secure Resident Center payment page.{email&&<> Sign in with <b style={{overflowWrap:"anywhere"}}>{email}</b>.</>}
+        {owes&&balance.over90>0&&" Your balance includes amounts over 90 days old."}
+        {" "}Questions? <span onClick={onMessageOffice} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter")onMessageOffice();}} style={{fontWeight:700,textDecoration:"underline",cursor:"pointer"}}>Message the office</span> or <CallOffice label="call" />.
+      </div>
+    </div>
+  );
+}
+
+function ResidentHome({me,api,orders,onOrder,onCreated,onNav,onMessage,submissionsReachOffice=true,balance=null,role,setRole}) {
   // Fell back to the demo resident's name, so a real resident whose Buildium
   // record has no name was greeted as "Sarah M."
   const myName = me?.entity?.name || me?.email || "Resident";
@@ -422,24 +458,18 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,submissionsReachOff
         </div>
       )}
 
+      <PayCard balance={balance} email={isLinked?me?.email:""} onMessageOffice={()=>onMessage&&onMessage({to:"office"})} />
+
       {/* Lease — only real Buildium values. Anything we don't have shows "—"
           rather than a comforting guess (a resident in arrears must never be
           told their balance is $0.00). */}
       <div style={{margin:"16px 16px 0",background:"#fff",borderRadius:18,padding:"16px",border:`1px solid ${C.border}`,boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 2px 8px rgba(16,24,40,0.04)"}}>
         <div style={{fontSize:10,fontWeight:700,letterSpacing:".14em",textTransform:"uppercase",color:C.faint,marginBottom:10}}>My lease</div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
           {[
             {label:"Lease ends", val:fmtDate(me?.entity?.leaseEnd)},
-            {label:"Monthly rent", val:me?.entity?.rent?`$${Number(me.entity.rent).toLocaleString("en-US")}`:"—"},
+            {label:"Rent", val:me?.entity?.rent?`$${Number(me.entity.rent).toLocaleString("en-US")}`:"—"},
             {label:"Status", val:me?.entity?.leaseStatus||"—"},
-            // Was a second copy of the unit number, which is already in the
-            // header two lines above. A resident opening this wants to know
-            // what they owe. null means we could not determine it — shown as
-            // "—", never as $0.00, because telling somebody in arrears they owe
-            // nothing is the worst thing this card could do.
-            balance
-              ? {label:"Balance", val:money(balance.total), tone: balance.total>0 ? C.urgent.text : C.done.text}
-              : {label:"Balance", val:"—"},
           ].map(s=>{
             const known=s.val&&s.val!=="—";
             return (
@@ -449,23 +479,6 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,submissionsReachOff
               </div>
             );
           })}
-        </div>
-        {/* Paying happens in Buildium's Resident Center, which already handles
-            it. Taking rent here would mean card data and, in the US, likely
-            money-transmitter licensing — a lot of exposure to rebuild something
-            that works. The app reports the number and hands over. */}
-        {balance&&balance.total>0&&(
-          <a href={RESIDENT_PORTAL_URL} target="_blank" rel="noopener noreferrer"
-             style={{display:"block",marginTop:12,background:C.primary,color:"#fff",fontSize:13.5,fontWeight:700,padding:"12px",borderRadius:12,textAlign:"center",textDecoration:"none",boxShadow:"0 2px 10px rgba(13,27,51,0.28)"}}>
-            Pay this balance →
-          </a>
-        )}
-        <div style={{fontSize:11,color:C.faint,marginTop:10,lineHeight:1.45}}>
-          {balance
-            ? (balance.total>0
-                ? <>Balance as recorded by the office.{balance.over90>0?" Includes amounts over 90 days old.":""} To pay or query it, <CallOffice />.</>
-                : <>Nothing outstanding on your account. For billing questions, <CallOffice />.</>)
-            : <>We couldn&apos;t load your balance just now — for billing questions, <CallOffice />.</>}
         </div>
       </div>
 
@@ -495,8 +508,8 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,submissionsReachOff
         <div onClick={()=>onNav&&onNav("available")} className="fl-press fl-card" style={{background:"#fff",borderRadius:18,padding:"14px 16px",cursor:"pointer",display:"flex",alignItems:"center",gap:13,border:`1px solid ${C.border}`,boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 2px 8px rgba(16,24,40,0.04)"}}>
           <div style={{width:40,height:40,borderRadius:11,background:C.goldSoft,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="building" size={19} style={{color:C.primary}} /></div>
           <div style={{flex:1}}>
-            <div style={{fontSize:13.5,fontWeight:700,color:C.text}}>Looking for something else?</div>
-            <div style={{fontSize:11.5,color:C.faint,marginTop:1}}>See what else Stephen Fleming Realty has available</div>
+            <div style={{fontSize:13.5,fontWeight:700,color:C.text}}>Available rentals</div>
+            <div style={{fontSize:11.5,color:C.faint,marginTop:1}}>Homes for rent now, with photos and how to apply</div>
           </div>
           <Icon name="caretRight" size={17} style={{color:C.faint}} />
         </div>
@@ -789,89 +802,52 @@ function OrdersScreen({me,orders,onOrder,onNav,onNewOrder,onInspection,role,setR
   );
 }
 
-// ── VENDOR MESSAGE THREAD ────────────────────────────────────────────────────
-const INIT_VENDOR_MSGS = [
-  {id:1,from:"employee",text:"Hi, we have an urgent HVAC issue at Unit 4B — resident is without AC. Can you come today?",time:"9:15am"},
-  {id:2,from:"vendor",  text:"Got it. We have a slot at 2pm today. Can the resident be home?",time:"9:22am"},
-  {id:3,from:"employee",text:"Confirmed — resident will be home from 1pm onwards.",time:"9:28am"},
-  {id:4,from:"vendor",  text:"Perfect. Technician will arrive between 2–3pm. We'll call 30 min before.",time:"9:31am"},
-];
+// ── CHAT ABOUT A JOB ─────────────────────────────────────────────────────────
+// Start a chat about this job with the people on it.
+//
+// Staff see whether the resident and the contractor have the app at all; a
+// button that opens a chat with somebody who will never see it is worse than
+// the phone number. Everyone else reaches the office, with the job named for
+// them so nobody has to ask which one it is.
+function OrderChat({order,role,vendor,onMessage}) {
+  const [people,setPeople]=useState(null);
+  const staff=role==="employee";
+  useEffect(()=>{
+    if(!staff) return;
+    let alive=true;
+    const q=new URLSearchParams({order:"1"});
+    if(order.residentId!=null) q.set("tenantId",order.residentId);
+    if(order.residentName) q.set("residentName",order.residentName);
+    if(vendor?.id!=null) q.set("vendorId",vendor.id);
+    fetch(`/api/messages/people?${q}`,{cache:"no-store"}).then(r=>r.ok?r.json():null)
+      .then(j=>{ if(alive) setPeople(j||{}); }).catch(()=>{ if(alive) setPeople({}); });
+    return ()=>{alive=false;};
+  },[staff,order.id,order.residentId,order.residentName,vendor?.id]);
 
-function VendorThread({vendor, role}) {
-  const {notificationsEnabled=true} = useLive();
-  // The seeded thread is demo fiction. Against a real vendor record it would read
-  // as genuine history ("technician will arrive 2-3pm") that nobody ever sent.
-  const [msgs, setMsgs] = useState(notificationsEnabled ? INIT_VENDOR_MSGS : []);
-  const [input, setInput] = useState("");
-  const [expanded, setExpanded] = useState(false);
-
-  const send = () => {
-    if (!input.trim()) return;
-    setMsgs(prev => [...prev, {id:Date.now(), from:"employee", text:input.trim(), time:"Just now"}]);
-    setInput("");
-    // Simulated vendor replies are demo-only — faking one would suggest a real
-    // contractor answered when no message was actually delivered.
-    if (notificationsEnabled) {
-      setTimeout(() => {
-        setMsgs(prev => [...prev, {id:Date.now()+1, from:"vendor", text:"Thanks, we'll update you once the tech is on the way.", time:"Just now"}]);
-      }, 1800);
-    }
-  };
-
-  const visible = expanded ? msgs : msgs.slice(-2);
-
+  const draft=aboutJob(order);
+  const btn=(key,label,target)=>(
+    <button key={key} onClick={()=>onMessage({...target,draft})} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:8,minHeight:44,background:"#fff",color:C.primary,fontSize:13,fontWeight:700,padding:"10px 14px",borderRadius:12,border:`1.5px solid ${C.primary}`,cursor:"pointer",fontFamily:"inherit"}}>
+      <Icon name="chat" size={16} />{label}
+    </button>
+  );
+  const buttons=staff
+    ? [people?.resident&&btn("r",`Message ${people.resident.name}`,{to:people.resident.id}),
+       people?.vendor&&btn("v",`Message ${people.vendor.name}`,{to:people.vendor.id})].filter(Boolean)
+    : [btn("o","Message the office about this",{to:"office"})];
+  const away=staff&&people?[order.residentName&&!people.resident&&order.residentName,vendor&&!people.vendor&&vendor.name].filter(Boolean):[];
+  if(staff&&!people) return null;
+  if(!buttons.length&&!away.length) return null;
   return (
-    <div style={{borderTop:`1px solid ${C.border}`,paddingTop:10}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-        <span style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint}}>Thread with {vendor.name}</span>
-        <span onClick={()=>setExpanded(e=>!e)} style={{fontSize:10,color:C.primary,fontWeight:600,cursor:"pointer"}}>{expanded?"Show less":"Show all"}</span>
-      </div>
-      {msgs.length===0&&(
-        <div style={{fontSize:11.5,color:C.muted,lineHeight:1.5,padding:"2px 0 8px"}}>
-          No messages yet. Vendor messaging isn't connected — reach them at {vendor.phone||"the number on file"}.
-        </div>
-      )}
-      <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:8}}>
-        {!expanded && msgs.length > 2 && (
-          <div style={{textAlign:"center",fontSize:11,color:C.faint,padding:"4px 0"}}>{msgs.length - 2} earlier messages</div>
-        )}
-        {visible.map(m=>(
-          <div key={m.id} style={{display:"flex",flexDirection:"column",alignItems:m.from==="employee"?"flex-end":"flex-start"}}>
-            <div style={{maxWidth:"82%",padding:"8px 11px",borderRadius:m.from==="employee"?"12px 12px 2px 12px":"12px 12px 12px 2px",background:m.from==="employee"?C.primary:"#F2F0EB",color:m.from==="employee"?"#fff":C.text,fontSize:12.5,lineHeight:1.45}}>
-              {m.text}
-            </div>
-            <span style={{fontSize:10,color:C.faint,marginTop:3,marginLeft:4,marginRight:4}}>{m.from==="vendor"?vendor.name:"You"} · {m.time}</span>
-          </div>
-        ))}
-      </div>
-      {/* The composer is demo-only. There is no vendor messaging backend, so in
-          live mode a typed message would appear as a sent bubble and reach
-          nobody — and the "isn't connected" notice above vanishes as soon as the
-          first one is added. A box that looks like it sends is worse than no box. */}
-      {role==="employee" && (notificationsEnabled ? (
-        <div style={{display:"flex",gap:8,alignItems:"center"}}>
-          <input
-            value={input}
-            onChange={e=>setInput(e.target.value)}
-            onKeyDown={e=>e.key==="Enter"&&send()}
-            placeholder={`Message ${vendor.name}...`}
-            style={{flex:1,border:`1px solid ${C.border}`,borderRadius:20,padding:"8px 14px",fontSize:12.5,fontFamily:"inherit",color:C.text,outline:"none",background:"#FAF8F4"}}
-          />
-          <div onClick={send} style={{width:34,height:34,borderRadius:"50%",background:input.trim()?C.primary:C.border,display:"flex",alignItems:"center",justifyContent:"center",cursor:input.trim()?"pointer":"default",transition:"background .15s",flexShrink:0}}>
-            <span style={{fontSize:14,color:"#fff",marginLeft:2}}>➤</span>
-          </div>
-        </div>
-      ) : (
-        <div style={{fontSize:11.5,color:C.muted,lineHeight:1.5}}>
-          Messaging a contractor from the app isn&apos;t connected. {vendor.phone?<>Call {vendor.name} on <a href={`tel:${String(vendor.phone).replace(/[^\d+]/g,"")}`} style={{color:"inherit",fontWeight:700}}>{vendor.phone}</a>.</>:<>No number on file for {vendor.name}.</>}
-        </div>
-      ))}
+    <div style={{background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,padding:"14px 16px",boxShadow:C.shadowSm,display:"flex",flexDirection:"column",gap:8}}>
+      <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint}}>Messages</div>
+      {buttons}
+      {away.length>0&&<div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}>{away.join(" and ")} {away.length===1?"isn't":"aren't"} on the app yet.{vendor&&!people.vendor&&vendor.phone?<> Call {vendor.name} on <a href={`tel:${String(vendor.phone).replace(/[^\d+]/g,"")}`} style={{color:"inherit",fontWeight:700}}>{vendor.phone}</a>.</>:null}</div>}
     </div>
   );
 }
 
 // ── DETAIL ────────────────────────────────────────────────────────────────────
-function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,role,setRole}) {
+function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMessage,role,setRole}) {
   const {vendors=[],syncs=true,notificationsEnabled=true,vendorVisible=true,assignsInBuildium=true}=useLive();
   const [notified,setNotified]=useState(false);
   const [ownerNotified,setOwnerNotified]=useState(false);
@@ -977,7 +953,7 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,role
               </div>
               {role==="employee"&&(notificationsEnabled
                 ? <button onClick={()=>setNotified(true)} style={{background:notified?C.done.bg:C.primaryLight,color:notified?C.done.text:C.primary,fontSize:12,fontWeight:700,padding:"7px 14px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>{notified?"✓ Notified":"Notify"}</button>
-                : <span style={{fontSize:10.5,color:C.faint,textAlign:"right",maxWidth:110,lineHeight:1.35}}>Notifications not connected yet</span>
+                : null
               )}
             </div>
 
@@ -1013,6 +989,7 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,role
             )}
           </div>
         )}
+        <OrderChat order={order} role={role} vendor={vendorVisible?vendor:null} onMessage={onMessage} />
         {/* Can whoever attends let themselves in, and what do they need to know
             first. Only shown to the people who actually turn up. There is no
             invoice or amount beside it on purpose: this account never fills
@@ -1055,7 +1032,6 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,role
                 </div>
                 {role==="employee"&&<button onClick={()=>onAssign(order)} style={{background:C.primaryLight,color:C.primary,fontSize:12,fontWeight:700,padding:"7px 14px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>Change</button>}
               </div>
-              <VendorThread vendor={vendor} role={role} />
             </div>
           ):(
             role==="employee"
@@ -1310,116 +1286,634 @@ function AssignScreen({order,orders,setOrders,onUpdateOrder,onBack,role,setRole}
 }
 
 // ── MESSAGES ──────────────────────────────────────────────────────────────────
-// Real correspondence, not a simulated inbox.
+// Two things that used to be confused for one:
+//   Chats     people on the app talking to each other, and announcements.
+//   Requests  the history Buildium keeps on each maintenance job. Read only.
 //
-// The previous version was a dozen invented conversations with canned replies on
-// a timer. Buildium keeps the genuine back-and-forth in each work order's
-// history — every resident request sampled had one — so a "conversation" here is
-// the thread attached to a job. That is also the only shape that makes sense: a
-// message about a leak belongs to the leak.
+// Who may talk to whom is decided on the server (lib/messages/index.js). These
+// screens only draw what they are given.
+const OFFICE_NAME = "Stephen Fleming Realty";
+
+const msgFetch = async (path, body) => {
+  const r = await fetch(`/api/messages${path}`, body
+    ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}
+    : {cache:"no-store"});
+  const j = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(j.error||"Couldn't reach the app just now. Check your connection.");
+  return j;
+};
+// randomUUID only exists on https and localhost; getRandomValues is everywhere.
+const newId = () => window.crypto.randomUUID ? window.crypto.randomUUID()
+  : "10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(c^(window.crypto.getRandomValues(new Uint8Array(1))[0]&(15>>(c/4)))).toString(16));
+
+const sameDay = (a,b) => a.toDateString()===b.toDateString();
+const clock = (d) => d.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
+const whenShort = (iso) => {
+  const d=new Date(iso), n=new Date();
+  if(sameDay(d,n)) return clock(d);
+  if(n-d<6*864e5) return d.toLocaleDateString("en-US",{weekday:"short"});
+  return d.toLocaleDateString("en-US",{month:"short",day:"numeric"});
+};
+const dayLabel = (iso) => {
+  const d=new Date(iso), n=new Date(), y=new Date(n-864e5);
+  return sameDay(d,n)?"Today":sameDay(d,y)?"Yesterday":d.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"});
+};
+
+// Runs `fn` now and every `ms`, but only while the app is on screen: a phone in
+// a pocket shouldn't be asking for messages all night.
+function usePolling(fn, ms, on=true) {
+  const ref=useRef(fn); ref.current=fn;
+  useEffect(()=>{
+    if(!on) return;
+    const go=()=>{ if(document.visibilityState==="visible") ref.current(); };
+    go();
+    const t=setInterval(go,ms);
+    document.addEventListener("visibilitychange",go);
+    return ()=>{clearInterval(t);document.removeEventListener("visibilitychange",go);};
+  },[ms,on]);
+}
+
+// Fit the app above a phone's keyboard while somebody is typing in a chat.
 //
-// Threads load on demand, one request each, because fetching every thread up
-// front would cost a request per work order.
-function MessagesScreen({orders=[],onNav,role,setRole,seen=[],markSeen=()=>{}}) {
-  const [active,setActive]=useState(null);
-  const [thread,setThread]=useState(null);   // null = loading, [] = none, [...] = messages
+// An iPhone lays its keyboard over the page and slides the whole page up, which
+// takes the name of who you're writing to off the top. Shrinking the app to the
+// space that's left keeps the name, the last messages and the box all on screen.
+function useKeyboardFit() {
+  useEffect(()=>{
+    const vv=window.visualViewport, root=document.documentElement;
+    if(!vv) return;
+    let full=vv.height;
+    const clear=()=>{ root.style.removeProperty("--fl-vh"); delete root.dataset.keyboard; };
+    const fit=()=>{
+      const typing=document.activeElement?.tagName==="TEXTAREA";
+      if(!typing) full=vv.height;   // also follows the phone being turned round
+      if(typing&&full-vv.height>120){
+        root.style.setProperty("--fl-vh",`${Math.round(vv.height)}px`);
+        root.dataset.keyboard="up";
+        window.scrollTo(0,0);
+      } else clear();
+    };
+    vv.addEventListener("resize",fit);
+    return ()=>{ vv.removeEventListener("resize",fit); clear(); };
+  },[]);
+}
+
+const ChatFace = ({role,name,size=42}) => role==="office"
+  ? <div style={{width:size,height:size,borderRadius:"50%",background:C.primary,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="building" size={size*.5} style={{color:C.gold}} /></div>
+  : <div style={{width:size,height:size,borderRadius:"50%",background:(ROLES[role]||ROLES.resident).labelBg,color:(ROLES[role]||ROLES.resident).labelText,display:"flex",alignItems:"center",justifyContent:"center",fontSize:size*.38,fontWeight:700,flexShrink:0}}>{(name||"?").trim()[0]?.toUpperCase()||"?"}</div>;
+
+const ErrorNote = ({children}) => (
+  <div role="alert" style={{display:"flex",gap:9,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:"#FEF2F2",border:"1px solid #FECACA",flexShrink:0}}>
+    <Icon name="warning" size={16} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
+    <span style={{fontSize:12,color:"#B91C1C",lineHeight:1.45}}>{children}</span>
+  </div>
+);
+const Overline = ({children,style}) => <div style={{fontSize:10,fontWeight:700,letterSpacing:".14em",textTransform:"uppercase",color:C.faint,...style}}>{children}</div>;
+const primaryBtn = (on=true) => ({width:"100%",minHeight:48,background:on?C.primary:"#E5E1D8",color:on?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"12px 14px",borderRadius:14,border:"none",cursor:on?"pointer":"default",fontFamily:"inherit"});
+const plainBtn = {width:"100%",minHeight:48,background:"#fff",color:C.primary,fontSize:13.5,fontWeight:700,padding:"12px 14px",borderRadius:14,border:`1.5px solid ${C.border}`,cursor:"pointer",fontFamily:"inherit"};
+const rowBtn = {display:"flex",alignItems:"center",gap:12,width:"100%",textAlign:"left",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,padding:"12px 14px",cursor:"pointer",fontFamily:"inherit",color:C.text,boxShadow:C.shadowSm,flexShrink:0};
+
+// The bar every message screen opens with. `top` when nothing sits above it.
+const MsgBar = ({back,onBack,title,top,children}) => (
+  <div className={top?"fl-safe-top":undefined} style={{background:"#fff",padding:"10px 16px 12px",borderBottom:`1px solid ${C.border}`,flexShrink:0}}>
+    <button onClick={onBack} style={{background:"none",border:"none",padding:"6px 10px 6px 0",minHeight:40,fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>← {back}</button>
+    {title&&<div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>{title}</div>}
+    {children}
+  </div>
+);
+
+const SearchBox = ({value,onChange,placeholder}) => (
+  <div style={{display:"flex",alignItems:"center",gap:9,background:C.sunken,border:`1px solid ${C.border}`,borderRadius:12,padding:"0 12px"}}>
+    <Icon name="search" size={16} style={{color:C.faint}} />
+    {/* 16px: anything smaller and an iPhone zooms the whole app in. */}
+    <input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder}
+      style={{flex:1,minWidth:0,border:"none",background:"transparent",outline:"none",fontSize:16,padding:"11px 0",fontFamily:"inherit",color:C.text}} />
+  </div>
+);
+const matches = (p,q) => `${p.name} ${p.sub}`.toLowerCase().includes(q.trim().toLowerCase());
+
+// Offered where it matters: to someone waiting for a reply. Hidden once it's on,
+// and in the iPhone app until the server can really send there.
+function NotifyNudge() {
+  const [show,setShow]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let alive=true;
+    (async()=>{
+      try{
+        const {pushState}=await import("@/lib/pushClient");
+        const st=pushState();
+        if(!["off","native"].includes(st)) return;
+        const j=await (await fetch("/api/push/subscribe")).json();
+        if(alive&&j.configured&&!j.devices&&(st==="off"||j.iphoneReady)) setShow(true);
+      }catch{}
+    })();
+    return ()=>{alive=false;};
+  },[]);
+  if(!show) return null;
+  const on=async()=>{ setError(""); const m=await import("@/lib/pushClient"); const r=await m.enablePush(); if(r?.error) setError(r.error); else setShow(false); };
+  return (
+    <button onClick={on} style={{...rowBtn,background:C.goldSoft,boxShadow:"none"}}>
+      <Icon name="bell" size={20} style={{color:C.primary}} />
+      <span style={{flex:1,fontSize:12.5,lineHeight:1.45}}>{error||<><b>Turn on notifications</b> so you don&apos;t miss a reply.</>}</span>
+    </button>
+  );
+}
+
+function MessagesScreen({orders=[],onNav,role,setRole,seen=[],markSeen=()=>{},target,onTargetUsed=()=>{},backRef,onUnread=()=>{}}) {
+  const [view,setView]=useState({name:"list"});
+  const [tab,setTab]=useState("chats");
+  const [box,setBox]=useState(null);
   const [error,setError]=useState("");
 
-  // Closed jobs rarely need chasing; open ones are what someone came here for.
-  const open=orders.filter(o=>o.status!=="done");
-  const closed=orders.filter(o=>o.status==="done");
+  const load=useCallback(async()=>{
+    try{ const j=await msgFetch(""); setBox(j); setError(""); onUnread(j.unread); }
+    catch(e){ setError(e.message); }
+  },[onUnread]);
+  usePolling(load,15000,view.name==="list");
 
-  const openThread=async(o)=>{
-    setActive(o); setThread(null); setError(""); markSeen(o.id);
-    try{
-      const r=await fetch(`/api/buildium/orders/${encodeURIComponent(o.id)}/messages`,{cache:"no-store"});
-      const j=await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.error||`Couldn't load that conversation (${r.status})`);
-      setThread(j.messages||[]);
-    }catch(e){ setError(e.message); setThread([]); }
-  };
+  // Sent here from somewhere else: a notification, a job, the announcement tile.
+  useEffect(()=>{
+    if(!target) return;
+    setTab("chats");
+    setView(target.announce?{name:"announce"}:{name:"thread",key:newId(),...target});
+    onTargetUsed();
+  },[target,onTargetUsed]);
 
-  if(active){
-    return (
-      <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
-        <AppHeader role={role} setRole={setRole} />
-        <div style={{background:"#fff",padding:"14px 20px 14px",borderBottom:`1px solid ${C.border}`}}>
-          <span className="fl-tap" onClick={()=>{setActive(null);setThread(null);}} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:6}}>← Messages</span>
-          <div style={{fontSize:16,fontWeight:700,color:C.text,lineHeight:1.3}}>{active.title}</div>
-          <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>{[active.address,active.unit].filter(Boolean).join(" · ")}</div>
-        </div>
-        <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:10}}>
-          {thread===null&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"20px 0"}}>Loading the conversation…</div>}
-          {error&&(
-            <div style={{display:"flex",gap:9,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:"#FEF2F2",border:"1px solid #FECACA"}}>
-              <Icon name="warning" size={16} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
-              <span style={{fontSize:11.5,color:"#B91C1C",lineHeight:1.45}}>{error}</span>
-            </div>
-          )}
-          {thread&&thread.length===0&&!error&&(
-            <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"18px",textAlign:"center"}}>
-              <div style={{fontSize:12.5,fontWeight:600,color:C.text,marginBottom:3}}>No messages on this one</div>
-              <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}>Nothing has been written against this request yet.</div>
-            </div>
-          )}
-          {(thread||[]).map(m=>(
-            <div key={m.id} style={{alignSelf:m.fromOffice?"flex-start":"flex-end",maxWidth:"86%"}}>
-              <div style={{fontSize:10.5,color:C.faint,marginBottom:3,paddingLeft:m.fromOffice?4:0,textAlign:m.fromOffice?"left":"right"}}>
-                {m.author}{m.at?` · ${String(m.at).slice(0,10)}`:""}
-              </div>
-              <div style={{background:m.system?"#FAF8F4":(m.fromOffice?"#fff":C.primary),color:m.system?C.muted:(m.fromOffice?C.text:"#fff"),border:m.fromOffice?`1px solid ${C.border}`:"none",borderRadius:14,padding:"10px 13px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontStyle:m.system?"italic":"normal"}}>
-                {m.body}
-              </div>
-            </div>
-          ))}
-          {/* Replying would have to write back into Buildium, which is switched
-              off. A box that looks like it sends is worse than no box. */}
-          <div style={{marginTop:8,display:"flex",gap:9,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:C.pending.bg,border:`1px solid ${C.pending.border}`}}>
-            <Icon name="info" size={16} style={{color:C.pending.text,marginTop:1,flexShrink:0}} />
-            <span style={{fontSize:11.5,color:C.pending.text,lineHeight:1.45}}>
-              This is the history recorded by the office. Replying from the app isn&apos;t switched on yet — <CallOffice label="call the office" /> to add to it.
-            </span>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const recount=useCallback(()=>{ msgFetch("?count=1").then(j=>onUnread(j.unread)).catch(()=>{}); },[onUnread]);
+  const list=useCallback(()=>setView({name:"list"}),[]);
+  // Android's Back button steps out of a chat before it leaves the screen.
+  useEffect(()=>{
+    if(!backRef) return;
+    backRef.current=view.name==="list"?null:list;
+    return ()=>{backRef.current=null;};
+  },[view.name,backRef,list]);
 
-  const Row=({o})=>(
-    <div className="fl-rise fl-card" onClick={()=>openThread(o)} style={{background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,padding:"12px 14px",cursor:"pointer",boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 2px 8px rgba(16,24,40,0.04)",display:"flex",gap:11,alignItems:"flex-start"}}>
-      <div style={{width:34,height:34,borderRadius:10,background:C.primaryLight,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,color:C.primary}}>
-        <Icon name="chat" size={17} />
-      </div>
-      <div style={{flex:1,minWidth:0}}>
-        <div style={{fontSize:13.5,fontWeight:700,color:C.text,lineHeight:1.3}}>{o.title}</div>
-        <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>{[o.address,o.unit].filter(Boolean).join(" · ")}</div>
-      </div>
-      <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:5,flexShrink:0}}>
-        <Badge status={o.status} />
-        {!seen.includes(o.id)&&o.status!=="done"&&<span style={{width:9,height:9,borderRadius:"50%",background:"#DC2626"}} />}
-      </div>
-    </div>
+  const open=(t)=>setView({name:"thread",viewKey:newId(),...t});
+
+  if(view.name==="thread") return <ChatThread key={view.viewKey||view.key} conversation={view.conversation} to={view.to} draft={view.draft} onBack={list} onRead={recount} />;
+  if(view.name==="new") return <NewChat box={box} onBack={list} onOpen={open} onChanged={load} />;
+  if(view.name==="announce") return <Announce onBack={list} />;
+  if(view.name==="job") return <JobHistory order={view.order} role={role} onBack={list} onAsk={()=>open({to:"office",draft:aboutJob(view.order)})} />;
+
+  const chats=box?.conversations||[];
+  const office=chats.find(c=>c.role==="office");
+  const people=chats.filter(c=>c!==office);
+  const staff=role==="employee";
+  const tabBtn=(id,label,n)=>(
+    <button key={id} role="tab" aria-selected={tab===id} onClick={()=>setTab(id)} style={{flex:1,minHeight:42,borderRadius:10,border:"none",background:tab===id?"#fff":"transparent",color:tab===id?C.text:C.faint,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit",boxShadow:tab===id?C.shadowSm:"none"}}>
+      {label}{n>0&&<span style={{marginLeft:7,background:"#DC2626",color:"#fff",fontSize:10,borderRadius:9,padding:"2px 6px"}}>{n}</span>}
+    </button>
   );
 
   return (
     <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
       <AppHeader role={role} setRole={setRole} />
-      <div style={{background:"#fff",padding:"14px 20px 14px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-        <span className="fl-tap" onClick={()=>onNav("home")} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer"}}>← Home</span>
-        <span style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Messages</span>
-        <span style={{width:44}} />
-      </div>
-      <div style={{padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:10}}>
-        {orders.length===0&&(
-          <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"20px",textAlign:"center"}}>
-            <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:4}}>No conversations yet</div>
-            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}>Messages appear against a maintenance request once there is one.</div>
+      <MsgBar back="Home" onBack={()=>onNav("home")} title="Messages">
+        {orders.length>0&&(
+          <div role="tablist" style={{display:"flex",gap:4,background:C.bg,borderRadius:12,padding:4,marginTop:12}}>
+            {tabBtn("chats","Chats",box?.unread||0)}
+            {tabBtn("jobs","Request history")}
           </div>
         )}
-        {open.length>0&&<div style={{fontSize:10,fontWeight:700,letterSpacing:".14em",textTransform:"uppercase",color:C.faint,padding:"2px 0"}}>Open</div>}
-        {open.map(o=><Row key={o.id} o={o} />)}
-        {closed.length>0&&<div style={{fontSize:10,fontWeight:700,letterSpacing:".14em",textTransform:"uppercase",color:C.faint,padding:"10px 0 2px"}}>Closed</div>}
-        {closed.slice(0,25).map(o=><Row key={o.id} o={o} />)}
+      </MsgBar>
+
+      {tab==="jobs"&&orders.length>0
+        ? <JobList orders={orders} seen={seen} onOpen={(o)=>{markSeen(o.id);setView({name:"job",order:o});}} />
+        : (
+        <div style={{padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:10}}>
+          {error&&<ErrorNote>{error}</ErrorNote>}
+          {!box&&!error&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"24px 0"}}>Loading your messages…</div>}
+          {box&&<>
+            <div style={{display:"flex",gap:10,flexShrink:0}}>
+              <button onClick={()=>setView({name:"new"})} style={{...(box.canAnnounce?plainBtn:primaryBtn()),width:"auto",flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon name="plus" size={16} />New chat</button>
+              {box.canAnnounce&&<button onClick={()=>setView({name:"announce"})} style={{...primaryBtn(),width:"auto",flex:"1 1 0",minWidth:0,padding:"12px 8px",whiteSpace:"nowrap",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon name="users" size={17} style={{color:C.gold}} />Mass message</button>}
+            </div>
+            <NotifyNudge />
+            {box.canBeFindable&&box.findable===null&&<FindableCard name={box.myShortName} onDone={load} />}
+
+            {/* Always there, even before the first word, because it is the one
+                chat everybody can count on being answered. */}
+            {(!staff||office)&&<ChatRow c={office||{title:OFFICE_NAME,role:"office",preview:"Ask the office anything"}} onOpen={()=>open(office?{conversation:office.id}:{to:"office"})} />}
+            {people.map(c=><ChatRow key={c.id} c={c} onOpen={()=>open({conversation:c.id})} />)}
+            {staff&&!chats.length&&(
+              <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"20px",textAlign:"center"}}>
+                <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:4}}>No chats yet</div>
+                <div style={{fontSize:12,color:C.faint,lineHeight:1.5}}>When someone messages the office, it shows up here for all staff.</div>
+              </div>
+            )}
+
+            {box.announcements.length>0&&<>
+              <Overline style={{padding:"12px 0 0"}}>Mass messages sent</Overline>
+              {box.announcements.map(a=>(
+                <div key={a.id} style={{background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,padding:"12px 14px",flexShrink:0}}>
+                  <div style={{display:"flex",justifyContent:"space-between",gap:10,fontSize:12,color:C.faint,marginBottom:5}}>
+                    <span><b style={{color:C.text}}>{a.audience}</b> · {a.recipients} {a.recipients===1?"person":"people"}</span><span style={{whiteSpace:"nowrap"}}>{whenShort(a.at)}</span>
+                  </div>
+                  <div style={{fontSize:13,color:C.text,lineHeight:1.45,display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",overflowWrap:"anywhere"}}>{a.body}</div>
+                  <div style={{fontSize:11.5,color:C.faint,marginTop:5}}>From {a.by} · {a.notified} notified · {a.emailed} emailed</div>
+                </div>
+              ))}
+            </>}
+          </>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const aboutJob = (o) => `About "${o.title}"${o.unit?` (${o.unit})`:""}: `;
+
+const ellipsis = {overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"};
+const ChatRow = ({c,onOpen}) => (
+  <button onClick={onOpen} className="fl-card" style={rowBtn}>
+    <ChatFace role={c.role} name={c.title} />
+    <span style={{flex:1,minWidth:0}}>
+      <span style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"baseline"}}>
+        <span style={{fontSize:14,fontWeight:700,...ellipsis}}>{c.title}</span>
+        {c.at&&<span style={{fontSize:11,color:C.faint,flexShrink:0}}>{whenShort(c.at)}</span>}
+      </span>
+      {c.role!=="office"&&c.sub&&<span style={{display:"block",fontSize:11.5,color:C.faint,marginTop:1,...ellipsis}}>{c.sub}</span>}
+      <span style={{display:"flex",alignItems:"center",gap:8,marginTop:3}}>
+        <span style={{flex:1,minWidth:0,fontSize:12.5,color:c.unread?C.text:C.faint,fontWeight:c.unread?700:400,...ellipsis}}>{c.blocked?"Blocked":<>{c.mine?"You: ":""}{c.preview}</>}</span>
+        {c.unread&&<span role="img" aria-label="Unread" style={{width:10,height:10,borderRadius:"50%",background:"#DC2626",flexShrink:0}} />}
+      </span>
+    </span>
+  </button>
+);
+
+// Asked once, before anybody else on the app can see this person is here.
+function FindableCard({name,onDone}) {
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const pick=async(findable)=>{ setBusy(true); setError(""); try{ await msgFetch("/settings",{findable}); await onDone(); }catch(e){ setError(e.message); setBusy(false); } };
+  return (
+    <div style={{background:"#fff",borderRadius:16,border:`1px solid ${C.gold}`,padding:"14px 16px",flexShrink:0}}>
+      <div style={{fontSize:14,fontWeight:700,color:C.text,marginBottom:4}}>Chat with other people on the app?</div>
+      <div style={{fontSize:12.5,color:C.muted,lineHeight:1.5,marginBottom:12}}>
+        Residents, owners and contractors who also say yes can find you as <b>{name}</b> and message you. Your address, email and phone number stay hidden. You can message the office either way.
+      </div>
+      {error&&<div style={{marginBottom:10}}><ErrorNote>{error}</ErrorNote></div>}
+      <div style={{display:"flex",gap:10}}>
+        <button disabled={busy} onClick={()=>pick(false)} style={plainBtn}>No thanks</button>
+        <button disabled={busy} onClick={()=>pick(true)} style={primaryBtn(!busy)}>Yes, turn it on</button>
+      </div>
+    </div>
+  );
+}
+
+function ChatThread({conversation,to,draft="",onBack,onRead=()=>{}}) {
+  const [conv,setConv]=useState(null);
+  const [id,setId]=useState(conversation||null);
+  const [msgs,setMsgs]=useState([]);
+  const [text,setText]=useState(draft);
+  const [error,setError]=useState("");
+  const [picked,setPicked]=useState(null);     // the message whose "Report" is showing
+  const [asking,setAsking]=useState(false);    // confirming a block
+  const [note,setNote]=useState("");
+  const scroller=useRef(null), box=useRef(null), stuck=useRef(true);
+  // The newest message the SERVER has handed over. Not the newest on screen:
+  // one of ours can be newer than one of theirs we haven't been given yet.
+  const upTo=useRef(null);
+
+  const merge=(fresh)=>setMsgs(prev=>{
+    const got=new Map(fresh.map(m=>[m.id,m]));
+    const known=new Set(prev.map(m=>m.id));
+    return [...prev.map(m=>got.get(m.id)||m),...fresh.filter(m=>!known.has(m.id))]
+      .sort((a,b)=>new Date(a.at)-new Date(b.at));
+  });
+  const load=async()=>{
+    const q=new URLSearchParams(id?{conversation:id}:{to});
+    if(id&&upTo.current) q.set("since",upTo.current);
+    try{
+      const j=await msgFetch(`/thread?${q}`);
+      setConv(j.conversation); if(j.conversation.id) setId(j.conversation.id);
+      const newest=j.messages[j.messages.length-1];
+      if(newest){
+        // Reading it here takes it off the number on the Messages tab.
+        if(newest.at!==upTo.current&&j.messages.some(m=>!m.mine)) onRead();
+        upTo.current=newest.at; merge(j.messages);
+      }
+      setError("");
+    }catch(e){ setError(e.message); }
+  };
+  usePolling(load,4000);
+
+  useKeyboardFit();
+  // Follow new messages down, unless the reader has scrolled up to look back.
+  // The box changing size (the keyboard opening) counts too.
+  const toEnd=()=>{ const s=scroller.current; if(s&&stuck.current) s.scrollTop=s.scrollHeight; };
+  useEffect(toEnd,[msgs.length]);
+  useEffect(()=>{ const o=new ResizeObserver(toEnd); o.observe(scroller.current); return ()=>o.disconnect(); },[]);
+  useEffect(()=>{ const b=box.current; if(b){ b.style.height="auto"; b.style.height=Math.min(b.scrollHeight+2,120)+"px"; } },[text,conv]);
+  const loaded=conv!==null;
+  useEffect(()=>{ if(loaded&&draft&&box.current){ box.current.focus(); box.current.setSelectionRange(draft.length,draft.length); } },[draft,loaded]);
+
+  const deliver=async(m)=>{
+    setMsgs(p=>p.map(x=>x.id===m.id?{...x,state:"sending"}:x));
+    try{
+      const j=await msgFetch("",{...(id?{conversation:id}:{to}),id:m.id,body:m.body});
+      setId(j.conversation);
+      setMsgs(p=>p.map(x=>x.id===m.id?{...x,at:j.at,state:undefined}:x));
+    }catch(e){ setMsgs(p=>p.map(x=>x.id===m.id?{...x,state:"failed",why:e.message}:x)); }
+  };
+  const canSend=Boolean(text.trim()&&conv&&!conv.closed);
+  const send=()=>{
+    if(!canSend) return;
+    const m={id:newId(),body:text.trim(),at:new Date().toISOString(),mine:true,author:"You",state:"sending"};
+    stuck.current=true; setMsgs(p=>[...p,m]); setText(""); deliver(m);
+  };
+  const onKey=(e)=>{
+    // Return sends on a keyboard. On a phone it makes a new line, as in other
+    // chat apps, because the send button is right there.
+    if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&window.matchMedia("(pointer: fine)").matches){ e.preventDefault(); send(); }
+  };
+  const change=async(body,done)=>{ setPicked(null); setAsking(false); try{ await msgFetch("/settings",body); setNote(done); load(); }catch(e){ setNote(e.message); } };
+
+  return (
+    <div style={{flex:1,minHeight:0,display:"flex",flexDirection:"column"}}>
+      <div className="fl-safe-top" style={{background:"#fff",padding:"10px 14px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+        <button onClick={onBack} aria-label="Back to messages" style={{background:"none",border:"none",width:44,height:44,marginLeft:-10,cursor:"pointer",color:C.primary,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="arrowLeft" size={21} /></button>
+        {conv&&<ChatFace role={conv.role} name={conv.title} size={36} />}
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:15,fontWeight:700,color:C.text,...ellipsis}}>{conv?.title||""}</div>
+          <div style={{fontSize:11.5,color:C.faint,...ellipsis}}>{conv?.sub||""}</div>
+        </div>
+        {conv?.canBlock&&<button onClick={()=>setAsking(a=>!a)} style={{background:"none",border:"none",minHeight:44,padding:"0 4px",fontSize:12.5,fontWeight:600,color:C.faint,cursor:"pointer",fontFamily:"inherit"}}>{conv.iBlocked?"Unblock":"Block"}</button>}
+      </div>
+      {asking&&(
+        <div style={{background:C.pending.bg,borderBottom:`1px solid ${C.pending.border}`,padding:"12px 16px",flexShrink:0}}>
+          <div style={{fontSize:12.5,color:C.text,lineHeight:1.5,marginBottom:10}}>{conv.iBlocked?`Let ${conv.title} message you again?`:`Block ${conv.title}? You won't be able to message each other. We don't tell them.`}</div>
+          <div style={{display:"flex",gap:10}}>
+            <button onClick={()=>setAsking(false)} style={plainBtn}>Cancel</button>
+            <button onClick={()=>change({personId:conv.personId,on:!conv.iBlocked},conv.iBlocked?"Unblocked.":"Blocked.")} style={primaryBtn()}>{conv.iBlocked?"Unblock":"Block"}</button>
+          </div>
+        </div>
+      )}
+      <div ref={scroller} onScroll={e=>{const s=e.currentTarget; stuck.current=s.scrollHeight-s.scrollTop-s.clientHeight<60;}} aria-live="polite"
+        style={{flex:1,minHeight:0,overflowY:"auto",padding:"14px 14px 10px",display:"flex",flexDirection:"column",gap:4}}>
+        {error&&<ErrorNote>{error}</ErrorNote>}
+        {!conv&&!error&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"24px 0"}}>Loading…</div>}
+        {conv&&!msgs.length&&(
+          <div style={{textAlign:"center",padding:"36px 24px",color:C.faint,fontSize:13,lineHeight:1.55}}>
+            {conv.role==="office"?"Ask about your home, a repair or your account. Anyone in the office can answer.":`This is the start of your chat with ${conv.title.replace(/\.$/,"")}.`}
+            {conv.role==="office"&&<div style={{marginTop:8}}>If it&apos;s an emergency, <CallOffice label="call" />.</div>}
+          </div>
+        )}
+        {msgs.map((m,i)=>{
+          const prev=msgs[i-1], next=msgs[i+1];
+          const newDay=!prev||!sameDay(new Date(prev.at),new Date(m.at));
+          const run=(a,b)=>a&&b&&a.author===b.author&&Boolean(a.announcement)===Boolean(b.announcement)&&Math.abs(new Date(b.at)-new Date(a.at))<5*60e3;
+          const follows=!newDay&&run(prev,m);
+          const reportable=conv?.canReport&&!m.mine&&!m.fromOffice&&conv.kind==="direct"&&conv.role!=="employee";
+          return (
+            <div key={m.id} style={{display:"flex",flexDirection:"column",alignItems:m.mine?"flex-end":"flex-start",flexShrink:0}}>
+              {newDay&&<div style={{alignSelf:"center",fontSize:11,fontWeight:600,color:C.faint,padding:"10px 0 8px"}}>{dayLabel(m.at)}</div>}
+              {!follows&&!m.mine&&(conv?.kind==="office"||m.announcement)&&<div style={{fontSize:11,color:C.faint,margin:"8px 0 3px 4px"}}>{m.author}</div>}
+              <div onClick={reportable?()=>setPicked(picked===m.id?null:m.id):undefined}
+                style={{maxWidth:"84%",marginTop:follows?0:4,padding:"9px 13px",borderRadius:16,borderBottomRightRadius:m.mine?5:16,borderBottomLeftRadius:m.mine?16:5,boxSizing:"border-box",
+                  background:m.announcement?C.goldSoft:m.mine?C.primary:"#fff",color:m.mine&&!m.announcement?"#fff":C.text,
+                  border:m.announcement?`1px solid ${C.gold}`:m.mine?"1px solid transparent":`1px solid ${C.border}`,fontSize:14.5,lineHeight:1.45,whiteSpace:"pre-wrap",overflowWrap:"anywhere",opacity:m.state==="sending"?.6:1}}>
+                {m.announcement&&<div style={{fontSize:10,fontWeight:700,letterSpacing:".1em",textTransform:"uppercase",color:C.goldDeep,marginBottom:4}}>Announcement</div>}
+                {m.body}
+              </div>
+              {m.about&&<div style={{fontSize:11.5,color:C.faint,margin:"4px 4px 0",lineHeight:1.45}}>Reported person: <b style={{color:C.text}}>{m.about.name}</b> · {m.about.sub}</div>}
+              {m.state==="failed"
+                ? <button onClick={()=>deliver(m)} style={{background:"none",border:"none",padding:"8px 4px",fontSize:12,fontWeight:700,color:"#B91C1C",cursor:"pointer",fontFamily:"inherit",textAlign:"right",maxWidth:"84%"}}>Not sent. {m.why} Tap to try again.</button>
+                : !run(m,next)&&<div style={{fontSize:10.5,color:C.faint,margin:"3px 4px 4px"}}>{m.state==="sending"?"Sending…":clock(new Date(m.at))}</div>}
+              {picked===m.id&&<button onClick={()=>change({messageId:m.id},"Reported to the office. They'll answer you in your chat with them.")} style={{background:"#fff",border:`1px solid ${C.urgent.border}`,borderRadius:22,minHeight:44,padding:"8px 16px",margin:"0 0 6px",fontSize:12.5,fontWeight:700,color:C.urgent.text,cursor:"pointer",fontFamily:"inherit"}}>Report this message to the office</button>}
+            </div>
+          );
+        })}
+      </div>
+      {note&&<div role="status" onClick={()=>setNote("")} style={{background:C.primaryLight,color:C.text,fontSize:12.5,lineHeight:1.45,padding:"9px 16px",flexShrink:0,cursor:"pointer"}}>{note}</div>}
+      {conv?.closed
+        ? <div style={{background:"#fff",borderTop:`1px solid ${C.border}`,padding:"16px",textAlign:"center",fontSize:13,color:C.faint,flexShrink:0}}>{conv.closed}</div>
+        : (
+        <div style={{background:"#fff",borderTop:`1px solid ${C.border}`,padding:"10px 12px",display:"flex",gap:8,alignItems:"flex-end",flexShrink:0}}>
+          <textarea ref={box} rows={1} value={text} onChange={e=>setText(e.target.value)} onKeyDown={onKey} maxLength={2000} placeholder="Write a message" aria-label="Write a message"
+            style={{flex:1,minWidth:0,resize:"none",border:`1px solid ${C.border}`,borderRadius:20,padding:"10px 15px",fontSize:16,lineHeight:1.4,fontFamily:"inherit",color:C.text,outline:"none",background:C.sunken,boxSizing:"border-box"}} />
+          {/* Keep the keyboard up after sending: stop the tap moving focus. */}
+          <button onPointerDown={e=>e.preventDefault()} onClick={send} disabled={!canSend} aria-label="Send"
+            style={{width:44,height:44,borderRadius:"50%",border:"none",background:canSend?C.primary:C.border,color:canSend?"#fff":C.faint,display:"flex",alignItems:"center",justifyContent:"center",cursor:canSend?"pointer":"default",flexShrink:0}}><Icon name="send" size={19} /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NewChat({box,onBack,onOpen,onChanged}) {
+  const [people,setPeople]=useState(null);
+  const [error,setError]=useState("");
+  const [q,setQ]=useState("");
+  const load=()=>msgFetch("/people").then(j=>setPeople(j.people)).catch(e=>setError(e.message));
+  useEffect(()=>{load();},[]);
+  const shown=(people||[]).filter(p=>matches(p,q));
+  const flip=async()=>{ setError(""); try{ await msgFetch("/settings",{findable:box.findable!==true}); await onChanged(); await load(); }catch(e){ setError(e.message); } };
+  const row=(key,face,name,sub,onClick)=>(
+    <button key={key} onClick={onClick} style={rowBtn}>
+      {face}
+      <span style={{minWidth:0}}>
+        <span style={{display:"block",fontSize:14,fontWeight:700,overflowWrap:"anywhere"}}>{name}</span>
+        <span style={{display:"block",fontSize:12,color:C.faint,marginTop:1}}>{sub}</span>
+      </span>
+    </button>
+  );
+  return (
+    <div style={{flex:1,minHeight:0,display:"flex",flexDirection:"column"}}>
+      <MsgBar top back="Messages" onBack={onBack} title="New chat"><div style={{marginTop:10}}><SearchBox value={q} onChange={setQ} placeholder="Search by name" /></div></MsgBar>
+      <div style={{flex:1,overflowY:"auto",padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:8}}>
+        {error&&<ErrorNote>{error}</ErrorNote>}
+        {!people&&!error&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"24px 0"}}>Loading…</div>}
+        {people&&!box?.canAnnounce&&!q&&row("office",<ChatFace role="office" />,"The office","Anyone on staff can answer",()=>onOpen({to:"office"}))}
+        {shown.map(p=>row(p.id,<ChatFace role={p.role} name={p.name} />,p.name,p.sub,()=>onOpen({to:p.id})))}
+        {people&&!shown.length&&<div style={{fontSize:13,color:C.faint,textAlign:"center",padding:"20px"}}>{q?`Nobody on the app matches "${q}".`:(box?.canAnnounce||box?.canBeFindable?"Nobody else to message yet.":"Once the office links your account you'll be able to message staff by name too.")}</div>}
+        {box?.canBeFindable&&(
+          <div style={{marginTop:10,padding:"12px 14px",borderRadius:14,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+            <span style={{flex:1,fontSize:12.5,color:C.muted,lineHeight:1.5}}>{box.findable?<>Other people who turned this on see you as <b>{box.myShortName}</b></>:"Other residents, owners and contractors can't find you, and you can't find them."}</span>
+            <button onClick={flip} style={{...plainBtn,width:"auto",minHeight:44,padding:"0 16px",whiteSpace:"nowrap"}}>{box.findable?"Turn off":"Turn on"}</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// One message to many people. Two steps on purpose: it can't be taken back, so
+// the last thing seen before sending is exactly who gets it.
+const AUDIENCES = [
+  ["everyone","Everyone",()=>true],
+  ["resident","Residents",p=>p.role==="resident"&&p.linked],
+  ["owner","Owners",p=>p.role==="owner"],
+  ["vendor","Contractors",p=>p.role==="vendor"],
+  ["employee","Office staff",p=>p.role==="employee"],
+];
+const peopleCount = (x) => `${x} ${x===1?"person":"people"}`;
+
+function Announce({onBack}) {
+  const [people,setPeople]=useState(null);
+  const [aud,setAud]=useState("everyone");
+  const [ids,setIds]=useState(()=>new Set());
+  const [q,setQ]=useState("");
+  const [body,setBody]=useState("");
+  const [email,setEmail]=useState(true);
+  const [plan,setPlan]=useState(null);        // what the server says sending would do
+  const [result,setResult]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [sendId,setSendId]=useState("");
+  useEffect(()=>{ msgFetch("/people").then(j=>setPeople(j.people)).catch(e=>setError(e.message)); },[]);
+
+  const all=people||[];
+  const count=aud==="custom"?ids.size:all.filter(AUDIENCES.find(a=>a[0]===aud)[2]).length;
+  const input={audience:aud,userIds:aud==="custom"?[...ids]:undefined,body:body.trim(),email};
+  const ready=Boolean(body.trim()&&count&&!busy);
+  const ask=async(extra,then)=>{
+    setBusy(true); setError("");
+    try{ then(await msgFetch("/announce",{...input,...extra})); }catch(e){ setError(e.message); }
+    setBusy(false);
+  };
+  // One id for this exact message, so pressing Send twice still sends it once.
+  const review=()=>{ if(ready) ask({preview:true},(p)=>{ setSendId(newId()); setPlan(p); }); };
+  const send=()=>{ if(!busy) ask({id:sendId},setResult); };
+
+  const shell=(back,goBack,title,children)=>(
+    <div style={{flex:1,minHeight:0,display:"flex",flexDirection:"column"}}>
+      <MsgBar top back={back} onBack={goBack} title={title} />
+      <div style={{flex:1,overflowY:"auto",padding:"16px",display:"flex",flexDirection:"column",gap:14}}>{children}</div>
+    </div>
+  );
+
+  if(result) return shell("Messages",onBack,"Message sent",<>
+    <div style={{background:C.done.bg,border:`1px solid ${C.done.border}`,borderRadius:16,padding:"16px"}}>
+      <div style={{fontSize:15,fontWeight:700,color:C.done.text,marginBottom:6}}>Sent to {peopleCount(result.people)}</div>
+      <div style={{fontSize:13,color:C.text,lineHeight:1.55}}>It&apos;s in the app for all of them. {result.notified} got a phone notification and {result.emailed} got an email.</div>
+    </div>
+    <div style={{fontSize:12.5,color:C.faint,lineHeight:1.5}}>Replies come back to the office as private chats. Nobody sees who else got it.</div>
+    <button onClick={onBack} style={primaryBtn()}>Done</button>
+  </>);
+
+  if(plan) return shell("Edit",()=>{setPlan(null);setError("");},`Send to ${peopleCount(plan.people)}?`,<>
+    {error&&<ErrorNote>{error}</ErrorNote>}
+    <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"14px 16px",flexShrink:0}}>
+      <Overline style={{marginBottom:6}}>To</Overline>
+      <div style={{fontSize:14,fontWeight:600,color:C.text,marginBottom:14}}>{plan.label}</div>
+      <Overline style={{marginBottom:6}}>Message</Overline>
+      <div style={{fontSize:14.5,color:C.text,lineHeight:1.5,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{body.trim()}</div>
+    </div>
+    <div style={{fontSize:12.5,color:C.muted,lineHeight:1.6}}>
+      {peopleCount(plan.notify)} will get a phone notification.{!email?" Nobody will be emailed.":!plan.canEmail?" Email isn't set up on this copy of the app.":` ${peopleCount(plan.email)} without notifications will get an email.`}
+      {email&&plan.canEmail&&plan.noEmailLeft>0&&<b> Today&apos;s email limit leaves out {plan.noEmailLeft}; they&apos;ll see it when they open the app.</b>}
+      {" "}It can&apos;t be unsent.
+    </div>
+    <button onClick={send} disabled={busy} style={primaryBtn(!busy)}>{busy?"Sending…":`Send to ${peopleCount(plan.people)}`}</button>
+  </>);
+
+  const pickable=all.filter(p=>matches(p,q));
+  const allShown=pickable.length>0&&pickable.every(p=>ids.has(p.id));
+  const toggle=(list,on)=>setIds(prev=>{ const s=new Set(prev); list.forEach(p=>on?s.add(p.id):s.delete(p.id)); return s; });
+  return shell("Messages",onBack,"Mass message",<>
+    {error&&<ErrorNote>{error}</ErrorNote>}
+    <div>
+      <Overline style={{marginBottom:8}}>Who gets it</Overline>
+      <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+        {[...AUDIENCES,["custom","Choose people"]].map(([id,label,f])=>(
+          <button key={id} aria-pressed={aud===id} onClick={()=>setAud(id)} style={{minHeight:44,padding:"0 15px",borderRadius:22,border:`1.5px solid ${aud===id?C.primary:C.border}`,background:aud===id?C.primary:"#fff",color:aud===id?"#fff":C.text,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>
+            {label}{f&&people?` (${all.filter(f).length})`:id==="custom"&&ids.size?` (${ids.size})`:""}
+          </button>
+        ))}
+      </div>
+    </div>
+    {aud==="custom"&&(
+      <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:12,flexShrink:0}}>
+        <SearchBox value={q} onChange={setQ} placeholder="Search a name, unit or street" />
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"4px 4px"}}>
+          <span style={{fontSize:12,color:C.faint}}>{ids.size} chosen</span>
+          {pickable.length>0&&<button onClick={()=>toggle(pickable,!allShown)} style={{background:"none",border:"none",minHeight:44,fontSize:12.5,fontWeight:700,color:C.primary,cursor:"pointer",fontFamily:"inherit"}}>{allShown?"Clear":"Choose"} {q?`these ${pickable.length}`:"all"}</button>}
+        </div>
+        <div style={{maxHeight:250,overflowY:"auto"}}>
+          {pickable.map(p=>(
+            <label key={p.id} style={{display:"flex",alignItems:"center",gap:12,padding:"9px 4px",borderTop:`1px solid ${C.border}`,cursor:"pointer",minHeight:48}}>
+              <input type="checkbox" checked={ids.has(p.id)} onChange={e=>toggle([p],e.target.checked)} style={{width:20,height:20,accentColor:C.primary,flexShrink:0}} />
+              <span style={{minWidth:0}}>
+                <span style={{display:"block",fontSize:13.5,fontWeight:600,color:C.text,overflowWrap:"anywhere"}}>{p.name}</span>
+                <span style={{display:"block",fontSize:11.5,color:C.faint}}>{p.sub}</span>
+              </span>
+            </label>
+          ))}
+          {people&&!pickable.length&&<div style={{fontSize:12.5,color:C.faint,padding:"14px 4px"}}>Nobody on the app matches that.</div>}
+        </div>
+      </div>
+    )}
+    <div>
+      <Overline style={{marginBottom:8}}>Message</Overline>
+      <textarea value={body} onChange={e=>setBody(e.target.value)} maxLength={2000} rows={5} aria-label="Message" placeholder="For example: The water will be off Thursday from 9 to 11 am while a valve is replaced."
+        style={{width:"100%",border:`1px solid ${C.border}`,borderRadius:14,padding:"13px 14px",fontSize:16,lineHeight:1.45,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",resize:"vertical",boxSizing:"border-box",display:"block"}} />
+      {body.length>1700&&<div style={{fontSize:11.5,color:C.faint,textAlign:"right",marginTop:4}}>{2000-body.length} characters left</div>}
+    </div>
+    <label style={{display:"flex",gap:12,alignItems:"center",cursor:"pointer",minHeight:44}}>
+      <input type="checkbox" checked={email} onChange={e=>setEmail(e.target.checked)} style={{width:20,height:20,accentColor:C.primary,flexShrink:0}} />
+      <span style={{fontSize:13,color:C.text,lineHeight:1.45}}>Also email people who don&apos;t have notifications on</span>
+    </label>
+    <button onClick={review} disabled={!ready} style={primaryBtn(ready)}>{busy?"Checking…":!people?(error?"Couldn't load people":"Loading people…"):!count?"Choose who gets it":!body.trim()?"Write your message":"Review before sending"}</button>
+  </>);
+}
+
+// ── REQUEST HISTORY ───────────────────────────────────────────────────────────
+// What Buildium has recorded on each job. Loaded one at a time, because fetching
+// every history up front would cost a request per work order.
+function JobList({orders,seen,onOpen}) {
+  const open=orders.filter(o=>o.status!=="done"), closed=orders.filter(o=>o.status==="done");
+  const row=(o)=>(
+    <button key={o.id} onClick={()=>onOpen(o)} style={{...rowBtn,alignItems:"flex-start"}}>
+      <span style={{flex:1,minWidth:0}}>
+        <span style={{display:"block",fontSize:13.5,fontWeight:700,lineHeight:1.3}}>{o.title}</span>
+        <span style={{display:"block",fontSize:11.5,color:C.faint,marginTop:2}}>{[o.address,o.unit].filter(Boolean).join(" · ")}</span>
+      </span>
+      <span style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:5,flexShrink:0}}>
+        <Badge status={o.status} />
+        {!seen.includes(o.id)&&o.status!=="done"&&<span style={{fontSize:10.5,color:C.faint}}>Not opened</span>}
+      </span>
+    </button>
+  );
+  return (
+    <div style={{padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:10}}>
+      {open.length>0&&<Overline>Open</Overline>}
+      {open.map(row)}
+      {closed.length>0&&<Overline style={{paddingTop:8}}>Closed</Overline>}
+      {closed.slice(0,25).map(row)}
+    </div>
+  );
+}
+
+function JobHistory({order,role,onBack,onAsk}) {
+  const [rows,setRows]=useState(null);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let alive=true;
+    fetch(`/api/buildium/orders/${encodeURIComponent(order.id)}/messages`,{cache:"no-store"})
+      .then(async r=>{ const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||"Couldn't load that history."); return j; })
+      .then(j=>{ if(alive) setRows(j.messages||[]); })
+      .catch(e=>{ if(alive){ setError(e.message); setRows([]); } });
+    return ()=>{alive=false;};
+  },[order.id]);
+  return (
+    <div style={{flex:1,minHeight:0,display:"flex",flexDirection:"column"}}>
+      <MsgBar top back="Messages" onBack={onBack}>
+        <div style={{fontSize:16,fontWeight:700,color:C.text,lineHeight:1.3}}>{order.title}</div>
+        <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>{[order.address,order.unit].filter(Boolean).join(" · ")}</div>
+      </MsgBar>
+      <div style={{flex:1,overflowY:"auto",padding:"14px 16px",display:"flex",flexDirection:"column",gap:10}}>
+        {rows===null&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"20px 0"}}>Loading the history…</div>}
+        {error&&<ErrorNote>{error}</ErrorNote>}
+        {rows&&!rows.length&&!error&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"20px 0"}}>Nothing has been written on this job yet.</div>}
+        {(rows||[]).map(m=>(
+          <div key={m.id} style={{alignSelf:m.fromOffice?"flex-start":"flex-end",maxWidth:"86%"}}>
+            <div style={{fontSize:10.5,color:C.faint,marginBottom:3,textAlign:m.fromOffice?"left":"right"}}>{m.author}{m.at?` · ${String(m.at).slice(0,10)}`:""}</div>
+            <div style={{background:m.system?C.sunken:(m.fromOffice?"#fff":C.primary),color:m.system?C.muted:(m.fromOffice?C.text:"#fff"),border:m.fromOffice?`1px solid ${C.border}`:"none",borderRadius:14,padding:"10px 13px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontStyle:m.system?"italic":"normal"}}>{m.body}</div>
+          </div>
+        ))}
+        {role!=="employee"&&<button onClick={onAsk} style={{...plainBtn,marginTop:6,flexShrink:0}}>Message the office about this</button>}
       </div>
     </div>
   );
@@ -1729,14 +2223,14 @@ function ProfileScreen({me,role,setRole,onNav,onSignOut,canViewAs,ownerBalance})
           something is owed, which left a resident paying early or setting up
           payments with no way into the Resident Center from the app. */}
       {role==="resident" && (
-        <a href={RESIDENT_PORTAL_URL} target="_blank" rel="noopener noreferrer"
+        <a href={PAY_URL} target="_blank" rel="noopener noreferrer"
            style={{margin:"12px 16px 0",padding:"14px 16px",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,boxShadow:C.shadowSm,display:"flex",alignItems:"center",gap:12,textDecoration:"none",cursor:"pointer",flexShrink:0}}>
           <div style={{width:36,height:36,borderRadius:10,background:C.primaryLight,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
             <Icon name="card" size={18} style={{color:C.primary}} />
           </div>
           <div style={{flex:1,minWidth:0}}>
             <div style={{fontSize:13,fontWeight:700,color:C.text}}>Pay rent</div>
-            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.45,marginTop:1}}>Sign in to the Resident Center to pay</div>
+            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.45,marginTop:1}}>Goes straight to the payment page</div>
           </div>
           <Icon name="caretRight" size={16} style={{color:C.faint}} />
         </a>
@@ -3179,72 +3673,184 @@ function OwnerReportScreen({onBack,role,setRole}) {
   );
 }
 
-// ── AVAILABLE UNITS ───────────────────────────────────────────────────────────
-// What a resident could move into within the same portfolio.
-//
-// Only units the office has actually priced are listed. 150 units have no active
-// lease, but most are mid-turnover or not being marketed — advertising those
-// would generate enquiries about flats nobody is letting.
-function AvailableScreen({onBack,role,setRole}) {
+// ── AVAILABLE RENTALS ─────────────────────────────────────────────────────────
+// The same homes, photos and Apply links as the office's own rentals page. Both
+// are fed by Buildium's listings, so whatever the office advertises shows here.
+const RENTALS_URL = "https://flemingrealty.net/rentals/";
+const SHOWING_URL = "https://flemingrealty.net/request-a-showing/";
+
+const rentalPlace = (v) => [v.unit?`Unit ${v.unit}`:null, v.location].filter(Boolean).join(" · ");
+const rentalFacts = (v) => [v.beds, v.baths, v.size?`${v.size.toLocaleString("en-US")} sq ft`:null].filter(Boolean);
+// Only a date still to come is news. The office leaves old ones in place.
+const rentalFrom = (v) => {
+  const d=String(v.availableDate||"").slice(0,10);
+  return d>new Date().toISOString().slice(0,10) ? `Available ${fmtDate(d)}` : "Available now";
+};
+// Their text ends with "To apply: <link>" and "To schedule a showing: <link>".
+// The buttons underneath do that, and a bare link in here can't be tapped.
+const rentalText = (s) => String(s||"").split(/\r?\n/)
+  .filter(l=>!/\b(apply|showing)\b.*https?:\/\//i.test(l)).join("\n").replace(/\n{3,}/g,"\n\n").trim();
+
+// Shrunk on the way through, because the originals are up to 5 MB each. If that
+// step fails, the original still shows; if that fails too, the plain tile does.
+function RentalPhoto({src,alt,fit="cover",eager=false}) {
+  const [tries,setTries]=useState(0);
+  if(!src||tries>1) return (
+    <div style={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center",background:`linear-gradient(135deg,${C.primary},#2C4A5E)`}}>
+      <Icon name="house" size={34} style={{color:"rgba(255,255,255,.3)"}} />
+    </div>
+  );
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- already goes through the optimizer, with a fallback
+    <img src={tries===0?`/_next/image?url=${encodeURIComponent(src)}&w=828&q=70`:src} alt={alt} loading={eager?"eager":"lazy"} decoding="async" draggable={false}
+      onError={()=>setTries(t=>t+1)} style={{width:"100%",height:"100%",objectFit:fit,display:"block"}} />
+  );
+}
+
+function RentalGallery({photos,title}) {
+  const ref=useRef(null);
+  const [at,setAt]=useState(0);
+  const go=(d)=>{ const el=ref.current; if(el) el.scrollTo({left:(at+d)*el.clientWidth,behavior:"smooth"}); };
+  const arrow=(d,label)=>(
+    <button onClick={()=>go(d)} aria-label={label} style={{position:"absolute",top:"50%",[d<0?"left":"right"]:8,transform:"translateY(-50%)",width:44,height:44,borderRadius:22,border:"none",background:"rgba(13,27,51,.55)",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+      <Icon name="caretRight" size={18} style={{transform:d<0?"rotate(180deg)":"none"}} />
+    </button>
+  );
+  return (
+    <div style={{position:"relative",height:272,background:C.primary,flexShrink:0}}>
+      <div ref={ref} onScroll={e=>setAt(Math.round(e.currentTarget.scrollLeft/Math.max(1,e.currentTarget.clientWidth)))}
+        style={{display:"flex",height:"100%",overflowX:"auto",overflowY:"hidden",scrollSnapType:"x mandatory",scrollbarWidth:"none",WebkitOverflowScrolling:"touch"}}>
+        {(photos.length?photos:[null]).map((p,i)=>(
+          <div key={p||"none"} style={{flex:"0 0 100%",width:"100%",height:"100%",scrollSnapAlign:"start",scrollSnapStop:"always"}}>
+            <RentalPhoto src={p} alt={`${title}, photo ${i+1} of ${photos.length}`} fit="contain" eager={i===0} />
+          </div>
+        ))}
+      </div>
+      {photos.length>1&&<>
+        {at>0&&arrow(-1,"Previous photo")}
+        {at<photos.length-1&&arrow(1,"Next photo")}
+        <div style={{position:"absolute",right:12,bottom:12,background:"rgba(13,27,51,.72)",color:"#fff",fontSize:11.5,fontWeight:700,padding:"4px 10px",borderRadius:20}}>{at+1} of {photos.length}</div>
+      </>}
+    </div>
+  );
+}
+
+function RentalDetail({v,onBack}) {
+  const text=rentalText(v.description);
+  const linkBtn={boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center",textDecoration:"none"};
+  return (
+    <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
+      <MsgBar top back="Rentals" onBack={onBack} />
+      <RentalGallery photos={v.photos} title={v.title} />
+      <div style={{padding:"16px 18px 24px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12}}>
+          <div style={{minWidth:0}}>
+            <div style={{fontSize:20,fontWeight:600,color:C.text,fontFamily:C.display,lineHeight:1.25}}>{v.title}</div>
+            <div style={{fontSize:12.5,color:C.faint,marginTop:3}}>{rentalPlace(v)}</div>
+          </div>
+          {v.rent&&<div style={{textAlign:"right",flexShrink:0}}>
+            <div style={{fontSize:20,fontWeight:700,color:C.text,fontFamily:C.display}}>${v.rent.toLocaleString("en-US")}</div>
+            <div style={{fontSize:11,color:C.faint}}>per month</div>
+          </div>}
+        </div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:7,marginTop:13}}>
+          {[...rentalFacts(v),rentalFrom(v)].map(f=>(
+            <span key={f} style={{fontSize:12,fontWeight:600,color:C.text,background:C.sunken,border:`1px solid ${C.border}`,borderRadius:20,padding:"6px 12px"}}>{f}</span>
+          ))}
+        </div>
+        <div style={{display:"flex",flexDirection:"column",gap:9,marginTop:16}}>
+          {v.applyUrl&&<a href={v.applyUrl} target="_blank" rel="noopener noreferrer" style={{...primaryBtn(),...linkBtn}}>Apply now</a>}
+          <a href={SHOWING_URL} target="_blank" rel="noopener noreferrer" style={{...plainBtn,...linkBtn}}>Request a showing</a>
+        </div>
+        {text&&<div style={{fontSize:13.5,color:C.body,lineHeight:1.6,marginTop:18,whiteSpace:"pre-line",overflowWrap:"anywhere"}}>{text}</div>}
+        {v.features.length>0&&<>
+          <div style={{fontSize:13.5,fontWeight:700,color:C.text,margin:"20px 0 9px"}}>Features</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"7px 12px"}}>
+            {v.features.map(f=>(
+              <div key={f} style={{display:"flex",gap:7,alignItems:"flex-start",fontSize:12.5,color:C.body,lineHeight:1.4}}>
+                <Icon name="check" size={14} style={{color:C.goldDeep,marginTop:2,flexShrink:0}} />{f}
+              </div>
+            ))}
+          </div>
+        </>}
+        <div style={{fontSize:11.5,color:C.faint,marginTop:20,lineHeight:1.5}}>Questions about this home? <CallOffice label="Call the office" />.</div>
+      </div>
+    </div>
+  );
+}
+
+function AvailableScreen({onBack,backRef,role,setRole}) {
   const [list,setList]=useState(null);
   const [error,setError]=useState("");
+  const [open,setOpen]=useState(null);
 
   useEffect(()=>{
     let alive=true;
     fetch("/api/buildium/vacancies",{cache:"no-store"}).then(r=>r.json()).then(j=>{
       if(!alive) return;
-      if(j.error) setError(j.error); else setList(j.vacancies||[]);
-    }).catch(()=>alive&&setError("Couldn't load available units."));
+      if(j.error) setError("The rentals couldn't be loaded just now."); else setList(j.vacancies||[]);
+    }).catch(()=>alive&&setError("The rentals couldn't be loaded just now."));
     return ()=>{alive=false;};
   },[]);
+  // Android's Back button closes an open home before it leaves the list.
+  useEffect(()=>{
+    if(!backRef) return;
+    backRef.current=open?()=>setOpen(null):null;
+    return ()=>{ backRef.current=null; };
+  },[open,backRef]);
+
+  if(open) return <RentalDetail v={open} onBack={()=>setOpen(null)} />;
 
   return (
     <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
       <AppHeader role={role} setRole={setRole} />
       <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
         <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:8}}>← Home</span>
-        <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Available to rent</div>
+        <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Available rentals</div>
         <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>
-          {list?`${list.length} ${list.length===1?"unit":"units"} currently advertised`:"Loading…"}
+          {list?`${list.length} ${list.length===1?"home":"homes"} for rent right now`:error?"":"Loading…"}
         </div>
       </div>
 
-      <div style={{padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:10}}>
+      <div style={{padding:"14px 16px 20px",display:"flex",flexDirection:"column",gap:12}}>
         {error&&(
           <div style={{display:"flex",gap:9,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:"#FEF2F2",border:"1px solid #FECACA"}}>
             <Icon name="warning" size={16} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
-            <span style={{fontSize:11.5,color:"#B91C1C",lineHeight:1.45}}>{error}</span>
+            <span style={{fontSize:11.5,color:"#B91C1C",lineHeight:1.45}}>{error} You can still see them on the website below.</span>
           </div>
         )}
-        {list&&list.length===0&&!error&&(
+        {list&&list.length===0&&(
           <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"20px",textAlign:"center"}}>
-            <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:4}}>Nothing available right now</div>
-            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}><CallOffice label="Call the office" /> and we&apos;ll let you know as soon as something comes up.</div>
+            <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:4}}>Nothing for rent right now</div>
+            <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}><CallOffice label="Call the office" /> to ask what is coming up.</div>
           </div>
         )}
-        {(list||[]).map(v=>(
-          <div key={v.id} className="fl-rise fl-card" style={{background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden",boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 2px 8px rgba(16,24,40,0.04)"}}>
-            <PropertyPhoto propertyId={v.propertyId} name={v.property} height={132} />
-            <div style={{padding:"12px 14px"}}>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
-                <div style={{minWidth:0}}>
-                  <div style={{fontSize:13.5,fontWeight:700,color:C.text,lineHeight:1.3}}>{v.property}</div>
-                  <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>{[v.unit?`Unit ${v.unit}`:null,v.beds,v.baths?`${v.baths}`:null].filter(Boolean).join(" · ")}</div>
-                </div>
-                <div style={{textAlign:"right",flexShrink:0}}>
-                  <div style={{fontSize:15,fontWeight:700,color:C.primary,fontFamily:C.display}}>${v.rent.toLocaleString("en-US")}</div>
-                  <div style={{fontSize:10,color:C.faint}}>per month</div>
-                </div>
-              </div>
-              {v.description&&<div style={{fontSize:12,color:C.muted,marginTop:8,lineHeight:1.5}}>{v.description}</div>}
-              <div style={{fontSize:11,color:C.faint,marginTop:8}}>{v.address}</div>
+        {(list||[]).map((v,i)=>(
+          <button key={v.id} onClick={()=>setOpen(v)} className="fl-rise fl-card" style={{...rowBtn,display:"block",padding:0,overflow:"hidden"}}>
+            <div style={{height:178,position:"relative",background:C.primary}}>
+              <RentalPhoto src={v.photos[0]} alt={v.title} eager={i<2} />
+              {v.photos.length>1&&<div style={{position:"absolute",right:10,bottom:10,background:"rgba(13,27,51,.72)",color:"#fff",fontSize:11,fontWeight:700,padding:"4px 10px",borderRadius:20}}>{v.photos.length} photos</div>}
             </div>
-          </div>
+            <div style={{padding:"13px 15px 14px"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10}}>
+                <div style={{minWidth:0}}>
+                  <div style={{fontSize:14.5,fontWeight:700,color:C.text,lineHeight:1.3}}>{v.title}</div>
+                  <div style={{fontSize:12,color:C.faint,marginTop:2}}>{rentalPlace(v)}</div>
+                </div>
+                {v.rent&&<div style={{textAlign:"right",flexShrink:0}}>
+                  <div style={{fontSize:16,fontWeight:700,color:C.text,fontFamily:C.display}}>${v.rent.toLocaleString("en-US")}</div>
+                  <div style={{fontSize:10.5,color:C.faint}}>per month</div>
+                </div>}
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:9}}>
+                <div style={{fontSize:12,color:C.body}}>{[...rentalFacts(v),rentalFrom(v)].join(" · ")}</div>
+                <Icon name="caretRight" size={16} style={{color:C.faint,flexShrink:0}} />
+              </div>
+            </div>
+          </button>
         ))}
-        {list&&list.length>0&&(
-          <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5,padding:"4px 2px"}}>
-            Interested in one of these? <CallOffice label="Call the office" /> — moving within the portfolio is usually simpler than starting fresh elsewhere.
-          </div>
+        {(list||error)&&(
+          <a href={RENTALS_URL} target="_blank" rel="noopener noreferrer" style={{...plainBtn,boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center",textDecoration:"none"}}>Open the rentals page on flemingrealty.net</a>
         )}
       </div>
     </div>
@@ -3385,6 +3991,23 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   });
   useEffect(()=>{ if(!notice) return; const t=setTimeout(()=>setNotice(""),7000); return ()=>clearTimeout(t); },[notice]);
 
+  // Unread chats, for the number on the Messages tab. Asked for while the app is
+  // on screen, wherever in it the person is.
+  const [unread,setUnread] = useState(0);
+  usePolling(()=>{ msgFetch("?count=1").then(j=>setUnread(j.unread||0)).catch(()=>{}); }, 45000);
+  // A chat to open on the Messages screen, asked for from somewhere else.
+  const [chatTarget,setChatTarget] = useState(null);
+  const chatBack = useRef(null);
+  const rentalBack = useRef(null);
+  const openChat = useCallback((t)=>{ setChatTarget(t); setScreen("messages"); },[]);
+  const chatOpened = useCallback(()=>setChatTarget(null),[]);
+  useEffect(()=>{
+    attachNativePushHandlers();
+    // A notification or an email opens /app?chat=<id>.
+    const id=new URLSearchParams(window.location.search).get("chat");
+    if(id){ openChat({conversation:id}); window.history.replaceState(null,"","/app"); }
+  },[openChat]);
+
   const handleOrder  = (o) => { setSelectedOrder(o); setScreen("detail"); };
   const handleAssign = (o) => { setAssigningOrder(o); setScreen("assign"); };
   const handleNav    = (s) => { setScreen(s); setSelectedOrder(null); setAssigningOrder(null); };
@@ -3399,6 +4022,8 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   backRef.current = () => {
     switch (screen) {
       case "home":      minimizeNativeApp(); return;
+      case "messages":  if (chatBack.current) chatBack.current(); else handleNav("home"); return;
+      case "available": if (rentalBack.current) rentalBack.current(); else handleNav("home"); return;
       case "assign":    setScreen("detail"); return;
       case "templates": setScreen("inspection"); return;
       case "detail": case "inspection": case "neworder": setScreen("orders"); return;
@@ -3456,9 +4081,9 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   };
 
   const homeScreen = role==="employee"
-    ? <EmployeeHome me={me} orders={orders} onNav={handleNav} onOrder={handleOrder} role={role} setRole={handleSetRole} />
+    ? <EmployeeHome me={me} orders={orders} onNav={handleNav} onMessage={openChat} onOrder={handleOrder} role={role} setRole={handleSetRole} />
     : role==="resident"
-    ? <ResidentHome me={me} api={api} balance={initial.myBalance||null} orders={orders} onOrder={handleOrder} onCreated={handleCreated} onNav={handleNav} submissionsReachOffice={initial.submissionsReachOffice!==false} role={role} setRole={handleSetRole} />
+    ? <ResidentHome me={me} api={api} balance={initial.myBalance||null} orders={orders} onOrder={handleOrder} onCreated={handleCreated} onNav={handleNav} onMessage={openChat} submissionsReachOffice={initial.submissionsReachOffice!==false} role={role} setRole={handleSetRole} />
     : role==="vendor"
     ? <VendorHome me={me} orders={orders} onOrder={handleOrder} role={role} setRole={handleSetRole} />
     : role==="applicant"
@@ -3466,9 +4091,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
     : <OwnerHome me={me} inspections={inspections} balances={initial.balances} properties={initial.properties} balancesEnabled={initial.balancesEnabled!==false} role={role} setRole={handleSetRole} />;
 
   const sharedProps = {role, setRole:handleSetRole, canViewAs, me, properties:initial.properties};
-  // Open jobs whose conversation has never been opened on this device.
-  const unreadThreads = orders.filter(o=>o.status!=="done" && !seen.includes(o.id)).length;
-  const navActive = ["detail","assign","inspection","inspections","neworder","templates","ownerreport","rollout","available","map"].includes(screen) ? "orders" : screen;
+  const navActive = ["detail","assign","inspection","inspections","neworder","templates","ownerreport","rollout","map"].includes(screen) ? "orders" : screen==="available" ? "home" : screen;
 
   // One place that knows what is real: the live vendor roster, and whether
   // writes/notifications actually reach anywhere (they don't while Buildium is
@@ -3523,19 +4146,19 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
         )}
         {screen==="home"       && homeScreen}
         {screen==="orders"     && <OrdersScreen      orders={orders} onOrder={handleOrder} onNav={handleNav} onNewOrder={()=>setScreen("neworder")} onInspection={()=>setScreen("inspection")} {...sharedProps} />}
-        {screen==="detail"     && selectedOrder   && <DetailScreen   order={selectedOrder}  orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={()=>setScreen("orders")} onAssign={handleAssign} {...sharedProps} />}
+        {screen==="detail"     && selectedOrder   && <DetailScreen   order={selectedOrder}  orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={()=>setScreen("orders")} onAssign={handleAssign} onMessage={openChat} {...sharedProps} />}
         {screen==="assign"     && assigningOrder  && <AssignScreen   order={assigningOrder} orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={()=>setScreen("detail")} {...sharedProps} />}
-        {screen==="messages"   && <MessagesScreen orders={orders} seen={seen} markSeen={markSeen} onNav={handleNav} {...sharedProps} />}
+        {screen==="messages"   && <MessagesScreen orders={orders} seen={seen} markSeen={markSeen} onNav={handleNav} target={chatTarget} onTargetUsed={chatOpened} backRef={chatBack} onUnread={setUnread} {...sharedProps} />}
         {screen==="profile"    && <ProfileScreen     me={me} role={role} setRole={handleSetRole} onNav={handleNav} onSignOut={onSignOut} canViewAs={canViewAs} ownerBalance={initial.myOwnerBalance||null} />}
         {screen==="inspections"&& <InspectionsScreen onBack={()=>handleNav("home")} onNewInspection={()=>setScreen("inspection")} {...sharedProps} />}
         {screen==="inspection" && <InspectionScreen  onBack={()=>setScreen("orders")} templates={templates} onManageTemplates={()=>setScreen("templates")} onInspectionDone={handleInspectionDone} {...sharedProps} />}
         {screen==="map"        && <MapScreen         onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="ownerreport"&& <OwnerReportScreen onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="rollout"    && <RolloutScreen     onBack={()=>handleNav("home")} {...sharedProps} />}
-        {screen==="available"  && <AvailableScreen   onBack={()=>handleNav("home")} {...sharedProps} />}
+        {screen==="available"  && <AvailableScreen   onBack={()=>handleNav("home")} backRef={rentalBack} {...sharedProps} />}
         {screen==="templates"  && <TemplatesScreen   onBack={()=>setScreen("inspection")} templates={templates} setTemplates={setTemplates} api={api} {...sharedProps} />}
         {screen==="neworder"   && <NewWorkOrderScreen onBack={()=>setScreen("orders")} onCreated={handleCreated} {...sharedProps} />}
-        <NavBar active={navActive} onNav={handleNav} role={role} unread={unreadThreads} />
+        <NavBar active={navActive} onNav={handleNav} role={role} unread={unread} />
       </div>
     </div>
     </MeCtx.Provider>

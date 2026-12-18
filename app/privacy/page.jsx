@@ -15,7 +15,7 @@ export const metadata = {
   description: "What the Stephen Fleming Realty app collects, why, and how to have it deleted.",
 };
 
-const UPDATED = "12 August 2026";
+const UPDATED = "18 December 2026";
 const OFFICE_PHONE = "717-774-7791";
 const CONTACT = "inspections@dangelore.com";
 
@@ -71,7 +71,9 @@ export default function Privacy() {
               <Item what="Your role" why="whether you are a resident, owner, contractor or member of staff. This decides what you are shown." />
               <Item what="A profile picture, if you add one" why="stored privately and shown only to people signed in to the app. You can remove it at any time." />
               <Item what="Photographs you take in the app" why="inspection and job-completion photos. These are evidence of work on a property and belong to the office." />
-              <Item what="Which conversations you have opened" why="kept on your own device, not on our servers, so unread badges are accurate." />
+              <Item what="Messages you send and receive" why="what was written, who wrote it, when, and how far you have read, so a conversation is there when you come back to it." />
+              <Item what="Your message settings" why="whether other people on the app can find you, anyone you have blocked, and any message you have reported." />
+              <Item what="A notification address for your phone" why="only if you turn notifications on. Turning them off removes it." />
               <Item what="A record of changes you make" why="if you create or change a maintenance request, we log who did it and what changed, so the office can answer questions about its own records later." />
             </ul>
           </Section>
@@ -95,29 +97,43 @@ export default function Privacy() {
             </ul>
           </Section>
 
+          <Section title="Messages">
+            <ul style={{ paddingLeft: 20, margin: 0 }}>
+              <Item what="Messages to the office" why="can be read and answered by any member of staff, so you are not left waiting for one person." />
+              <Item what="Messages with one person" why="can be read by the two of you. Staff do not see them in the app, unless you report one." />
+              <Item what="Announcements" why="come from the office. Nobody is shown who else received one, and a reply goes only to the office." />
+              <Item what="Other people on the app" why="residents, owners and contractors can find and message each other only if both have chosen to allow it. They see a first name and last initial (or a company name) and whether the person is a resident, owner or contractor, never a unit, email address or phone number. It is off until you turn it on, and you can turn it off again." />
+              <Item what="Blocking and reporting" why="you can block anyone who is not staff. Reporting a message sends a copy of it to the office with the name of the person who wrote it." />
+            </ul>
+          </Section>
+
           <Section title="Who we share it with">
             Nobody, other than the services needed to run the app: Buildium (the
             office&apos;s property system), Supabase (sign-in and storage), Vercel
-            (hosting), Resend (email), and Google Maps (turning property addresses
-            into map positions). We do not sell anything about you, we do not
+            (hosting), Resend (email), Google Maps (turning property addresses
+            into map positions), and, if you turn notifications on, the company that
+            delivers them to your device, such as Apple or Google. We do not sell anything about you, we do not
             advertise, and there is no analytics or tracking in this app.
           </Section>
 
           <Section title="Email we send">
             Sign-in links, and — for staff — inspection reports, owner reports and
-            notices when a contractor is assigned. There is no marketing email.
+            notices when a contractor is assigned. If somebody messages you and
+            notifications are off, we may email you the message so you do not miss
+            it. There is no marketing email.
           </Section>
 
           <Section title="Deleting your account">
             Open <strong>Profile</strong> and choose <strong>Delete my account</strong>.
-            It removes your sign-in and your profile picture immediately. You can sign
-            up again afterwards with the same address.
+            It removes your sign-in, your profile picture and your conversations
+            immediately, for the people you were talking to as well. You can sign up
+            again afterwards with the same address.
             <p style={{ margin: "10px 0 0" }}>
               It does not end your tenancy, cancel a maintenance request, or remove you
               from Stephen Fleming Realty&apos;s records — those are the office&apos;s,
               and you would need to speak to the office to change them. Records of
-              changes made through the app are kept as part of the office&apos;s own
-              audit trail.
+              changes made through the app, and copies of messages that were reported,
+              are kept as part of the office&apos;s own audit trail.
             </p>
           </Section>
 

@@ -130,6 +130,11 @@ button { font-family: inherit; }
   .fl-app { border-radius: 0; box-shadow: none; width: 100vw !important; height: 100dvh !important; }
 }
 
+/* While someone types in a chat, the app is only as tall as the space above the
+   keyboard (measured in PhoneApp, useKeyboardFit), and starts at the top of it. */
+html[data-keyboard="up"] .fl-app { height: var(--fl-vh) !important; align-self: flex-start; }
+html[data-keyboard="up"] .fl-nav { display: none !important; }
+
 /* Tap targets: guideline minimum is 44x44 with >=8px separation. */
 .fl-tap {
   display: inline-flex; align-items: center;
