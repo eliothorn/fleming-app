@@ -44,8 +44,10 @@ const C = {
 };
 
 // Where residents actually pay: the office's Buildium Resident Center. Linked
-// from the balance on Home and, always, from Profile.
-const RESIDENT_PORTAL_URL = "https://dangelo-realty.managebuilding.com/Resident/portal/login";
+// from the balance on Home and, always, from Profile. The office's Buildium
+// address changed from dangelo-realty to fleming-realty by 2026-12-18; the old
+// one now only shows "invalid account".
+const RESIDENT_PORTAL_URL = "https://fleming-realty.managebuilding.com/Resident/portal/login";
 
 // Role colours drawn from the brand palette rather than arbitrary hues. Every
 // pairing below was contrast-checked: white initials on the avatar colour and
