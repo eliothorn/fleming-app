@@ -7,17 +7,12 @@
 //   ?summary=1  just the counts, for the home screen
 //   ?quick=1    the leases without the sent dates, so the list shows at once
 import { NextResponse } from "next/server";
-import { unstable_cache } from "next/cache";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { renewalCounts } from "@/lib/buildium/renewals";
+import { remember } from "@/lib/office/saved";
 
 export const maxDuration = 60;
-
-// Who an already sent email went to never changes, so each answer is kept
-// across servers and restarts. Only tenant id numbers are stored.
-const remember = (id, load) =>
-  unstable_cache(load, ["renewal-email-tenants", String(id)], { revalidate: false })();
 
 export async function GET(request) {
   const me = await getServerUser(request);

@@ -95,6 +95,46 @@
     {
       "path": "/api/cron/fill-work-details",
       "schedule": "20 23 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "2 10 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "2 11 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "40 11 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "20 12 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "20 13 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "2 22 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "2 23 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "40 23 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "40 0 * * *"
+    },
+    {
+      "path": "/api/cron/office-refresh",
+      "schedule": "40 1 * * *"
     }
   ]
 }

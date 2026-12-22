@@ -34,7 +34,7 @@ function check(name, ok, detail = "") {
   else { failures.push(name); console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`); }
 }
 
-async function req(path, { method = "GET", body, cookie } = {}) {
+async function req(path, { method = "GET", body, cookie, headers = {} } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
@@ -43,6 +43,7 @@ async function req(path, { method = "GET", body, cookie } = {}) {
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
         ...(cookie ? { cookie } : {}),
+        ...headers,
       },
       body: body ? JSON.stringify(body) : undefined,
       redirect: "manual",
@@ -103,7 +104,15 @@ async function publicSafety() {
     ["owner reports", "/api/reports/owner", "GET"],
     ["lease renewals", "/api/buildium/renewals", "GET"],
     ["office dashboard lists", "/api/office", "GET"],
-    ["office dashboard rent", "/api/office?part=rent", "GET"],
+    ["office dashboard mail", "/api/office/mail", "GET"],
+    ["office dashboard mail actions", "/api/office/mail", "POST"],
+    ["office dashboard alerts", "/api/office/alerts", "GET"],
+    ["office dashboard check-in", "/api/office/checkin", "GET"],
+    ["office dashboard check-in changes", "/api/office/checkin", "POST"],
+    ["office dashboard refresh", "/api/office/refresh", "POST"],
+    ["office dashboard marks", "/api/office/marks", "POST"],
+    ["the Gmail script without a key", "/api/office/gmail", "POST"],
+    ["the scheduled Buildium check", "/api/cron/office-refresh", "GET"],
     ["office dashboard email", "/api/office/email", "POST"],
     ["office dashboard log", "/api/office/log", "POST"],
     ["assignment notices", "/api/notify/assignment", "POST"],
@@ -202,15 +211,24 @@ async function roleScoping() {
 
   // The office dashboard: everyone's contact details, and it can send email.
   for (const role of ["resident", "owner", "vendor", "applicant"]) {
-    for (const [method, path] of [["GET", "/api/office"], ["GET", "/api/office?part=rent"], ["POST", "/api/office/email"], ["POST", "/api/office/log"]]) {
+    for (const [method, path] of [["GET", "/api/office"], ["GET", "/api/office/mail"], ["POST", "/api/office/mail"], ["GET", "/api/office/alerts"], ["GET", "/api/office/checkin"], ["POST", "/api/office/checkin"],
+      ["POST", "/api/office/refresh"], ["POST", "/api/office/marks"], ["POST", "/api/office/email"], ["POST", "/api/office/log"]]) {
       const r = await req(path, { method, cookie: cookies[role], ...(method === "POST" ? { body: {} } : {}) });
       check(`${role} ${method} ${path} → 403`, r.status === 403, `got ${r.status}`);
     }
     const page = await req("/office", { cookie: cookies[role] });
     check(`${role} opening /office goes to the app`, page.status === 307 && !/Lease renewals/.test(page.text), `got ${page.status}`);
   }
-  const office = await req("/api/office", { cookie: cookies.employee });
-  check("employee office lists load", office.status === 200 && Array.isArray(office.json?.repairs), `got ${office.status}`);
+  const office = await req("/api/office/refresh", { method: "POST", body: { part: "main" }, cookie: cookies.employee });
+  check("employee office lists load", office.status === 200 && Array.isArray(office.json?.data?.repairs), `got ${office.status}`);
+  const opened = await req("/api/office", { cookie: cookies.employee });
+  check("the dashboard opens with the saved lists", opened.status === 200 && Array.isArray(opened.json?.main?.data?.repairs) && opened.json.main.due === false, `got ${opened.status}`);
+  const badKey = await req("/api/office/gmail", { method: "POST", headers: { "x-mailbox-key": "a".repeat(43) }, body: { do: "check" } });
+  check("a made-up Gmail key is refused", badKey.status === 401, `got ${badKey.status}`);
+  for (const key of ["mail:not-mine", "task:not-mine"]) {
+    const r = await req("/api/office/marks", { method: "POST", cookie: cookies.employee, body: { key, state: "done", title: "x" } });
+    check(`marking somebody else's ${key.slice(0, 4)} is refused`, r.status === 404, `got ${r.status}`);
+  }
   check("office lists carry no tax numbers", !/TaxPayer|\b\d{3}-\d{2}-\d{4}\b|\b\d{2}-\d{7}\b/.test(office.text));
   const mail = { kind: "repair", ref: "1", to: "someone@example.com", subject: "Test", text: "Hello" };
   for (const [what, patch] of [["a blank left in it", { text: "Rent is $____" }], ["two addresses", { to: "a@example.com, b@example.com" }], ["an unknown kind", { kind: "other" }], ["no text", { text: " " }]]) {

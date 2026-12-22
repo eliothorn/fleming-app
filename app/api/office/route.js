@@ -1,43 +1,22 @@
-// The office dashboard's lists. Employees only, and it only reads.
-//
-//   ?part=rent  rent paid on paper, asked for on its own because it is slower
-//   ?fresh=1    skip the few minutes of memory and ask Buildium again
-import { NextResponse } from "next/server";
-import { buildium } from "@/lib/buildium";
-import { getAdminSupabase } from "@/lib/auth/supabase";
-import { isSupabaseConfigured } from "@/lib/env";
+// What the office dashboard opens with: the saved copy of Buildium's lists, what
+// has been emailed, and what has been checked off. Employees only.
 import { listEntries } from "@/lib/office/log";
-import { officeStaff } from "@/lib/office/staff";
+import { isDue, PARTS, savedParts } from "@/lib/office/saved";
+import { forStaff } from "@/lib/office/staff";
+import { tables } from "@/lib/office/tables";
 
-export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-// Tenants with an app account, or null when that can't be read, so the page
-// leaves the column blank instead of saying nobody has signed up.
-async function tenantsInApp() {
-  if (!isSupabaseConfigured()) return null;
-  const { data, error } = await getAdminSupabase().from("profiles").select("entity").eq("role", "resident").limit(5000);
-  return error ? null : new Set(data.map((p) => Number(p.entity?.tenantId)).filter(Boolean));
-}
-
-export async function GET(request) {
-  const { me, refuse } = await officeStaff(request);
-  if (refuse) return refuse;
-  const params = new URL(request.url).searchParams;
-  const fresh = params.has("fresh");
-  const headers = { "Cache-Control": "no-store" };
-  try {
-    if (params.get("part") === "rent") {
-      return NextResponse.json(await buildium(me).officePaperRent({ fresh }), { headers });
-    }
-    const [inApp, log] = await Promise.all([
-      me.demo ? null : tenantsInApp(),
-      listEntries(me).catch((e) => { console.error("[office log]", e.message); return null; }),
-    ]);
-    const lists = await buildium(me).officeLists({ inApp, fresh });
-    return NextResponse.json({ ...lists, log: log || [], logFailed: !log }, { headers });
-  } catch (e) {
-    console.error("[office]", e?.message || e);
-    return NextResponse.json({ error: "Couldn't load this from Buildium. Try again in a minute." }, { status: 502, headers });
-  }
-}
+export const GET = forStaff(async (me) => {
+  const [parts, marks, log] = await Promise.all([
+    savedParts(me),
+    // Two months is well past the week a checked-off line stays away.
+    tables(me).marks.list({}, { newest: "at" }),
+    listEntries(me).catch((e) => { console.error("[office log]", e.message); return null; }),
+  ]);
+  return {
+    ...Object.fromEntries(PARTS.map((p) => [p, { ...parts[p], due: isDue(parts[p]) }])),
+    // Somebody else's email and tasks aren't anyone's to see, not even the title.
+    marks: marks.filter((m) => !m.owner_email || m.owner_email === me.email.toLowerCase()).map(({ owner_email, ...m }) => m), log: log || [], logFailed: !log,
+  };
+});

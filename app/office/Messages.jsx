@@ -1,0 +1,80 @@
+"use client";
+// The app's messages and alerts. Conversations are the same ones as in the app.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { call, clock } from "./parts";
+
+function Thread({ id, onChange }) {
+  const [t, setT] = useState(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const end = useRef(null);
+  const sending = useRef(null); // the same id if Send is pressed again after a dropped connection
+  const load = useCallback(() => call(`/api/messages/thread?conversation=${id}`).then(setT).catch((e) => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { end.current?.scrollTo(0, end.current.scrollHeight); }, [t]);
+  const send = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true); setError("");
+    sending.current ||= crypto.randomUUID();
+    try { await call("/api/messages", { conversation: id, id: sending.current, body: text }); sending.current = null; setText(""); await load(); onChange(); }
+    catch (x) { setError(x.message); }
+    setBusy(false);
+  };
+  if (!t) return <p className="of-empty">{error || "Opening"}</p>;
+  return (
+    <div className="of-thread">
+      <div className="msgs" ref={end} tabIndex={0} aria-label="Conversation">
+        {t.messages.map((m) => (
+          <div key={m.id} className={m.mine || m.fromOffice ? "ours" : ""}>
+            <span className="soft">{m.author}, {clock(m.at)}</span>
+            <p>{m.body}</p>
+          </div>
+        ))}
+      </div>
+      {t.conversation.closed ? <p className="soft">{t.conversation.closed}</p> : (
+        <form onSubmit={send}>
+          <label className="of-reply">Answer {t.conversation.title}<textarea rows={3} maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); sending.current = null; }} /></label>
+          {error && <p className="late" role="alert">{error}</p>}
+          <button className="of-btn main" disabled={busy || !text.trim()}>{busy ? "Sending" : "Send"}</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export default function Messages({ feed, focus, onChange }) {
+  const [open, setOpen] = useState(focus || null);
+  const [all, setAll] = useState(false);
+  useEffect(() => { if (focus) { setOpen(focus); requestAnimationFrame(() => document.getElementById(`chat-${focus}`)?.scrollIntoView({ block: "start" })); } }, [focus]);
+  const chats = all ? feed.chats : feed.chats.filter((c, i) => c.waiting || c.unread || i < 8 || c.id === focus);
+  return (
+    <>
+      {feed.missing.length > 0 && <div className="of-say" role="alert"><span>These didn&apos;t load: {feed.missing.join(", ")}. Refresh to try again.</span></div>}
+      <h3 className="of-h3">Messages</h3>
+      {!feed.chats.length ? <p className="of-empty of-panel">No messages yet.</p> : (
+        <ul className="of-panel of-mails">
+          {chats.map((c) => (
+            <li key={c.id} id={`chat-${c.id}`}>
+              <button className="of-mailrow" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
+                <span className="from"><b>{c.title}</b><span className="soft">{clock(c.at)}</span></span>
+                <span className="about">{c.mine ? "You: " : ""}{c.preview.length > 140 ? `${c.preview.slice(0, 137)}...` : c.preview}{c.waiting && <span className="of-tag">Not answered</span>}<span className="soft of-acct">{c.sub}</span></span>
+                <span className="state" />
+              </button>
+              {open === c.id && <Thread id={c.id} onChange={onChange} />}
+            </li>
+          ))}
+          {feed.chats.length > chats.length && <li className="of-rest"><button className="of-link" onClick={() => setAll(true)}>Show all {feed.chats.length}</button></li>}
+        </ul>
+      )}
+      <p className="of-intro soft" style={{ marginTop: 12 }}>To start a new message or send one to everyone, <a href="/app">open the app</a>.</p>
+      <h3 className="of-h3">Alerts from the last two weeks</h3>
+      {!feed.alerts.length ? <p className="of-empty of-panel">Nothing new.</p> : (
+        <ul className="of-panel of-alerts">
+          {feed.alerts.map((a) => <li key={a.id}><span className="soft">{clock(a.at)}</span><span><b className={["failed", "report"].includes(a.kind) ? "late" : ""}>{a.title}</b>{a.sub && <span className="soft">{a.sub}</span>}</span></li>)}
+        </ul>
+      )}
+    </>
+  );
+}
