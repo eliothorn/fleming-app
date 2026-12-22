@@ -331,13 +331,6 @@ function EmployeeHome({me,orders,onNav,onOrder,onMessage,role,setRole}) {
         </div>
       </div>
       <RenewalsCard onOpen={()=>onNav("renewals")} />
-      <a href="/office" style={{margin:"12px 16px 0",background:"#fff",borderRadius:18,padding:16,border:`1px solid ${C.border}`,boxShadow:C.shadowSm,color:C.text,textDecoration:"none",display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexShrink:0}}>
-        <span>
-          <span style={{display:"block",fontSize:15,fontWeight:700,letterSpacing:"-.01em"}}>Office dashboard</span>
-          <span style={{display:"block",fontSize:12.5,color:C.muted,marginTop:3,lineHeight:1.45}}>Your to-do list, email replies, renewals and repairs.</span>
-        </span>
-        <span style={{fontSize:12,color:C.primary,fontWeight:600,flexShrink:0}}>Open →</span>
-      </a>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"20px 16px 10px"}}>
         <span style={{fontSize:15,fontWeight:700,color:C.text,letterSpacing:"-.01em"}}>Needs attention</span>
         <span onClick={()=>onNav("orders")} style={{fontSize:12,color:C.primary,fontWeight:600,cursor:"pointer"}}>See all →</span>

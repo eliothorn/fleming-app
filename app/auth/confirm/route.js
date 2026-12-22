@@ -41,7 +41,7 @@ const ALLOWED_TYPES = new Set(["magiclink", "email", "signup", "invite", "recove
 export async function GET(request) {
   const url = new URL(request.url);
   const back = (message) =>
-    NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(message)}`, url.origin));
+    NextResponse.redirect(new URL(`${cookies().get(NEXT_COOKIE)?.value === "office" ? "/office/sign-in" : "/login"}?error=${encodeURIComponent(message)}`, url.origin));
 
   if (!isSupabaseConfigured()) return back("Sign-in links aren't configured on this deployment.");
 

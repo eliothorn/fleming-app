@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { isNative } from "@/lib/native";
 
 // Registers the service worker and offers "add to home screen".
@@ -11,6 +12,8 @@ export default function PwaSetup() {
   const [deferred, setDeferred] = useState(null); // Android/Chrome install event
   const [showIos, setShowIos] = useState(false);  // iOS has no install API
   const [hidden, setHidden] = useState(true);
+  // The office dashboard installs as its own program, from its own button.
+  const office = usePathname()?.startsWith("/office");
 
   useEffect(() => {
     // Inside the App Store / Play build there is nothing to install: the user
@@ -23,6 +26,7 @@ export default function PwaSetup() {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
+    if (office) return;
     const standalone =
       window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
     if (standalone) return; // already installed
@@ -45,7 +49,7 @@ export default function PwaSetup() {
     }
 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
-  }, []);
+  }, [office]);
 
   const dismiss = () => {
     try { localStorage.setItem(DISMISS_KEY, "1"); } catch {}
@@ -60,7 +64,7 @@ export default function PwaSetup() {
     setHidden(true);
   };
 
-  if (hidden || (!deferred && !showIos)) return null;
+  if (office || hidden || (!deferred && !showIos)) return null;
 
   return (
     <div style={wrap}>

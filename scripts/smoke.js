@@ -217,7 +217,7 @@ async function roleScoping() {
       check(`${role} ${method} ${path} → 403`, r.status === 403, `got ${r.status}`);
     }
     const page = await req("/office", { cookie: cookies[role] });
-    check(`${role} opening /office goes to the app`, page.status === 307 && !/Lease renewals/.test(page.text), `got ${page.status}`);
+    check(`${role} opening /office is turned away`, page.status === 307 && !/Lease renewals/.test(page.text), `got ${page.status}`);
   }
   const office = await req("/api/office/refresh", { method: "POST", body: { part: "main" }, cookie: cookies.employee });
   check("employee office lists load", office.status === 200 && Array.isArray(office.json?.data?.repairs), `got ${office.status}`);

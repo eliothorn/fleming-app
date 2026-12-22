@@ -21,6 +21,20 @@
 .of-link:hover { text-decoration-color: currentColor; }
 .of-link:disabled { opacity: .5; cursor: default; }
 
+.of-install { position: relative; }
+.of-install .tip { position: absolute; right: 0; top: 100%; z-index: 5; width: 300px; background: #fff; border: 1px solid var(--fl-border-strong); border-radius: 8px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(13, 27, 51, .14); }
+
+.of-gate { display: grid; place-items: center; padding: 24px 20px; }
+.of-gate main { width: 100%; max-width: 380px; background: #fff; border: 1px solid var(--fl-border); border-radius: 12px; padding: 32px 30px 26px; }
+.of-gate img { width: 56px; height: 56px; object-fit: contain; display: block; margin-bottom: 16px; }
+.of-gate h1 { font-size: 26px; }
+.of-gate .late { margin-top: 16px; }
+.of-gate form { display: grid; gap: 14px; margin: 22px 0 12px; }
+.of-gate label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.of-gate input { font-size: 16px; font-weight: 400; border: 1px solid var(--fl-border-strong); border-radius: 8px; padding: 10px 12px; min-height: 46px; width: 100%; box-sizing: border-box; }
+.of-gate .of-btn { min-height: 46px; width: 100%; }
+.of-gate .of-install .tip { position: static; display: block; width: auto; margin-top: 6px; box-shadow: none; }
+
 .of-body { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 32px; max-width: 1360px; margin: 0 auto; padding: 28px 24px 72px; }
 .of-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 20px; align-self: start; }
 .of-nav button { display: flex; justify-content: space-between; gap: 10px; text-align: left; background: none; border: 0; border-radius: 8px; padding: 10px 12px; min-height: 42px; }

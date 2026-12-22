@@ -68,7 +68,7 @@ export default function Messages({ feed, focus, onChange }) {
           {feed.chats.length > chats.length && <li className="of-rest"><button className="of-link" onClick={() => setAll(true)}>Show all {feed.chats.length}</button></li>}
         </ul>
       )}
-      <p className="of-intro soft" style={{ marginTop: 12 }}>To start a new message or send one to everyone, <a href="/app">open the app</a>.</p>
+      <p className="of-intro soft" style={{ marginTop: 12 }}>New messages, and ones to everyone, are started in the Fleming app.</p>
       <h3 className="of-h3">Alerts from the last two weeks</h3>
       {!feed.alerts.length ? <p className="of-empty of-panel">Nothing new.</p> : (
         <ul className="of-panel of-alerts">

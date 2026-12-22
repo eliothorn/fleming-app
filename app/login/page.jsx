@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/ui/Icon";
 import { signIn, signUp, sendMagicLink, verifyCode, signInWithGoogle, getEnabledProviders, liveMode } from "@/lib/auth/client";
-import { afterSignIn, rememberNext } from "@/lib/auth/next";
+import { headForApp } from "@/lib/auth/next";
 
 const C = {
   primary: "#0D1B33", primaryLight: "#E7E9ED", border: "#E5E1D8",
@@ -45,7 +45,7 @@ export default function LoginPage() {
   // expired, already used, or malformed. Landing on a blank sign-in screen with
   // no explanation is what makes someone assume the app is broken.
   useEffect(() => {
-    rememberNext();
+    headForApp();
     const reason = new URLSearchParams(window.location.search).get("error");
     if (!reason) return;
     setError(reason);
@@ -76,7 +76,7 @@ export default function LoginPage() {
     const res = await verifyCode(email.trim(), digits);
     setBusy(false);
     if (res.error) { setError(res.error); return; }
-    router.push(afterSignIn());
+    router.push("/app");
     router.refresh();
   };
 
@@ -98,7 +98,7 @@ export default function LoginPage() {
     const res = await (mode === "login" ? signIn : signUp)({ email: email.trim(), password, name: name.trim() });
     setBusy(false);
     if (res.error) { setError(res.error); return; }
-    router.push(afterSignIn());
+    router.push("/app");
     router.refresh();
   };
 

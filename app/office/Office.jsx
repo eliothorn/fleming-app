@@ -8,6 +8,7 @@ import { buildDay } from "@/lib/office/day";
 import { contractorPaperwork, money, renewalFollowUp, renewalOffer, repairCheck } from "@/lib/office/letters";
 import Day from "./Day";
 import { Email, EmailSetup } from "./Email";
+import Install from "./Install";
 import Messages from "./Messages";
 import Owners from "./Owners";
 import { Compose, Contact, FinishRepair, List, ago, call, clock, dollars, plural, shortDate, until } from "./parts";
@@ -230,8 +231,8 @@ export default function Office({ me }) {
         <div className="tools">
           <span className="soft when" aria-live="polite">{busy}</span>
           <button className="of-link" disabled={Boolean(busy)} onClick={() => { loadDesk(); loadFeed(); check(["main", "renewals"]); }}>Refresh</button>
-          <a className="of-link" href="/app">Open the app</a>
-          <button className="of-link" onClick={async () => { await signOut(); window.location.href = "/login?next=office"; }}>Sign out</button>
+          <Install />
+          <button className="of-link" onClick={async () => { await signOut(); window.location.href = "/office/sign-in"; }}>Sign out</button>
         </div>
       </header>
 
@@ -250,7 +251,7 @@ export default function Office({ me }) {
         </label>
 
         <main>
-          {signedOut && <div className="of-say" role="alert"><span>You&apos;ve been signed out.</span><a className="of-link" href="/login?next=office">Sign in again</a></div>}
+          {signedOut && <div className="of-say" role="alert"><span>You&apos;ve been signed out.</span><a className="of-link" href="/office/sign-in">Sign in again</a></div>}
           {say && <div className="of-say float" role="status"><span>{say.text}</span><span>{say.undo && <button className="of-link" onClick={say.undo}>Undo</button>}<button className="of-link" onClick={() => setSay(null)}>OK</button></span></div>}
           {logFailed && <div className="of-say" role="status"><span>The list of what&apos;s already been emailed didn&apos;t load, so check before sending something twice.</span></div>}
 

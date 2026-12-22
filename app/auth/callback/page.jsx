@@ -34,7 +34,7 @@ export default function AuthCallback() {
           </div>
           <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}>Sign-in didn't complete</div>
           <div style={{ fontSize: 13, opacity: 0.7, lineHeight: 1.5, marginBottom: 18 }}>{error}</div>
-          <button onClick={() => router.replace("/login")} style={btn}>Back to sign in</button>
+          <button onClick={() => router.replace(afterSignIn() === "/office" ? "/office/sign-in" : "/login")} style={btn}>Back to sign in</button>
         </div>
       ) : (
         <div style={{ textAlign: "center" }}>

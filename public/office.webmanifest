@@ -1,0 +1,31 @@
+{
+  "id": "/office",
+  "name": "Fleming Office",
+  "short_name": "Fleming Office",
+  "description": "The daily to-do list for the office of Stephen Fleming Realty.",
+  "start_url": "/office",
+  "scope": "/office",
+  "display": "standalone",
+  "background_color": "#F1F0EB",
+  "theme_color": "#0D1B33",
+  "icons": [
+    {
+      "src": "/office-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/office-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/office-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

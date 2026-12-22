@@ -5,8 +5,10 @@
 // resident seeing a stale rent figure or an employee seeing a stale work-order
 // status is worse than seeing an honest offline message. Only the app shell and
 // static assets are cached.
-const CACHE = "fleming-shell-v2";
-const SHELL = ["/", "/login", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
+const CACHE = "fleming-shell-v3";
+const SHELL = ["/", "/login", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/office-offline.html"];
+// The office dashboard is its own program and never falls back to the app.
+const isOffice = (path) => path === "/office" || path.startsWith("/office/");
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,6 +35,10 @@ self.addEventListener("fetch", (event) => {
 
   // Navigations: network first, fall back to the cached shell when offline.
   if (request.mode === "navigate") {
+    if (isOffice(url.pathname)) {
+      event.respondWith(fetch(request).catch(() => caches.match("/office-offline.html")));
+      return;
+    }
     event.respondWith(
       fetch(request).catch(() => caches.match(request).then((r) => r || caches.match("/")))
     );
@@ -88,7 +94,7 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if (c.url.includes(self.location.origin) && "focus" in c) {
+        if (c.url.includes(self.location.origin) && !isOffice(new URL(c.url).pathname) && "focus" in c) {
           if ("navigate" in c) c.navigate(target).catch(() => {});
           return c.focus();
         }
