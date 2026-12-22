@@ -32,6 +32,9 @@ export const Contact = ({ email, phone }) => (
   </>
 );
 
+// A word in colour: red needs doing, amber is getting there, green is fine.
+export const Pill = ({ tone = "", of, children }) => <span className={`of-pill ${tone}`} data-s={of}>{children}</span>;
+
 // One list: buttons to narrow it, a search box, and rows that open.
 export function List({ rows, label, cols, filters, first, focus, details, letter, letterLabel = "Write email", kind, refOf = (r) => r.id, doneLabel, extra, log, onWrite, onDone, empty = "Nothing here right now." }) {
   const [filter, setFilter] = useState(first || filters?.[0]?.k);
@@ -67,7 +70,7 @@ export function List({ rows, label, cols, filters, first, focus, details, letter
         {filters?.map((f) => (
           <button key={f.k} className="of-chip" aria-pressed={!showDone && !words && active.k === f.k}
             onClick={() => { setFilter(f.k); setFind(""); setShowDone(false); setLimit(25); setOpen(null); }}>
-            {f.label} {left.filter(f.test).length}
+            {f.label} <span>{left.filter(f.test).length}</span>
           </button>
         ))}
         <input type="search" placeholder="Search" aria-label={`Search ${label}`} value={find} onChange={(e) => { setFind(e.target.value); setLimit(25); }} />
@@ -84,11 +87,11 @@ export function List({ rows, label, cols, filters, first, focus, details, letter
                 <tbody key={r.id} id={`row-${r.id}`}>
                   <tr>
                     {cols.map((c, i) => (
-                      <td key={c.h} data-h={i ? c.h : ""}>
+                      <td key={c.h} className={c.nw ? "nw" : undefined} data-h={i ? c.h : ""}>
                         {i ? c.v(r) : (
                           <>
                             <button className="of-name" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>{c.v(r)}</button>
-                            {c.tag?.(r) && <span className="of-tag">{c.tag(r)}</span>}
+                            {c.tag?.(r) && <span className="of-tag hot">{c.tag(r)}</span>}
                           </>
                         )}
                       </td>
@@ -171,7 +174,7 @@ export function Compose({ mail, me, onClose, onSent }) {
     catch (x) { setError(x.message); setBusy(false); }
   };
   return (
-    <dialog ref={box} className="of-mail" aria-labelledby="of-mail-title" onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}>
+    <dialog ref={box} className="of-mail" data-s={{ renewal: "renewals", repair: "repairs", contractor: "contractors", owner: "owners" }[mail.kind]} aria-labelledby="of-mail-title" onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}>
       <form onSubmit={send}>
         <h2 id="of-mail-title">{mail.heading || "Email"} to {mail.title}</h2>
         <label>To<input type="email" required value={to} onChange={(e) => setTo(e.target.value)} placeholder="No email in Buildium, type one here" /></label>

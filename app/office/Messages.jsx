@@ -1,7 +1,12 @@
 "use client";
 // The app's messages and alerts. Conversations are the same ones as in the app.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, clock } from "./parts";
+import { Pill, call, clock } from "./parts";
+
+const ALERT = {
+  failed: ["Problem", "red"], report: ["Reported", "red"], unmatched: ["Not linked", "amber"], request: ["Repair", "", "repairs"], assigned: ["Repair", "", "repairs"],
+  status: ["Repair", "", "repairs"], inspection: ["Inspection", "", "renewals"], joined: ["Sign-up", "green"],
+};
 
 function Thread({ id, onChange }) {
   const [t, setT] = useState(null);
@@ -59,7 +64,7 @@ export default function Messages({ feed, focus, onChange }) {
             <li key={c.id} id={`chat-${c.id}`}>
               <button className="of-mailrow" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
                 <span className="from"><b>{c.title}</b><span className="soft">{clock(c.at)}</span></span>
-                <span className="about">{c.mine ? "You: " : ""}{c.preview.length > 140 ? `${c.preview.slice(0, 137)}...` : c.preview}{c.waiting && <span className="of-tag">Not answered</span>}<span className="soft of-acct">{c.sub}</span></span>
+                <span className="about">{c.mine ? "You: " : ""}{c.preview.length > 140 ? `${c.preview.slice(0, 137)}...` : c.preview}{c.waiting && <span className="of-tag amber">Not answered</span>}<span className="soft of-acct">{c.sub}</span></span>
                 <span className="state" />
               </button>
               {open === c.id && <Thread id={c.id} onChange={onChange} />}
@@ -72,7 +77,7 @@ export default function Messages({ feed, focus, onChange }) {
       <h3 className="of-h3">Alerts from the last two weeks</h3>
       {!feed.alerts.length ? <p className="of-empty of-panel">Nothing new.</p> : (
         <ul className="of-panel of-alerts">
-          {feed.alerts.map((a) => <li key={a.id}><span className="soft">{clock(a.at)}</span><span><b className={["failed", "report"].includes(a.kind) ? "late" : ""}>{a.title}</b>{a.sub && <span className="soft">{a.sub}</span>}</span></li>)}
+          {feed.alerts.map((a) => <li key={a.id}><span className="soft">{clock(a.at)}</span><Pill tone={ALERT[a.kind]?.[1]} of={ALERT[a.kind]?.[2]}>{ALERT[a.kind]?.[0] || "Alert"}</Pill><span><b>{a.title}</b>{a.sub && <span className="soft">{a.sub}</span>}</span></li>)}
         </ul>
       )}
     </>

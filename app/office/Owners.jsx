@@ -2,7 +2,7 @@
 // The quarterly check-in to owners: the market part once, then one email each.
 import { useEffect, useState } from "react";
 import { ownerCheckIn } from "@/lib/office/letters";
-import { Contact, List, call, plural } from "./parts";
+import { Contact, List, Pill, call, plural } from "./parts";
 
 function Market({ checkin, onChange }) {
   const [text, setText] = useState(checkin.body);
@@ -71,9 +71,9 @@ export default function Owners({ owners, checkin, me, gmail, sample, log, onWrit
         cols={[
           { h: "Owner", v: (o) => o.name },
           { h: "Properties", v: (o) => (o.properties.length > 2 ? plural(o.properties.length, "property", "properties") : o.properties.join(", ")) },
-          { h: "Homes", v: (o) => (o.empty ? `${o.homes}, ${o.empty} empty` : o.homes) },
-          { h: "Open repairs", v: (o) => o.openRepairs },
-          { h: "Leases ending in 90 days", v: (o) => o.ending },
+          { h: "Homes", v: (o) => <>{o.homes}{o.empty > 0 && <> <Pill tone="amber">{o.empty} empty</Pill></>}</> },
+          { h: "Open repairs", v: (o) => (o.openRepairs ? <Pill tone="amber">{o.openRepairs}</Pill> : 0) },
+          { h: "Leases ending in 90 days", v: (o) => (o.ending ? <Pill tone="amber">{o.ending}</Pill> : 0) },
         ]}
         details={(o) => [
           ["Contact", <Contact key="c" email={o.email} phone={o.phone} />],

@@ -2,12 +2,14 @@
 // Email replies: what came in, the reply that's ready, and one button to send it.
 import { useEffect, useMemo, useState } from "react";
 import { BLANK } from "@/lib/office/letters";
-import { call, clock, plural } from "./parts";
+import { Pill, call, clock, plural } from "./parts";
 
 const KIND = {
   emergency: "Emergency", maintenance: "Repair", rent_and_payments: "Rent", lease_and_renewal: "Lease", move_out: "Moving out", owner: "Owner", vendor: "Contractor",
   rental_enquiry: "Asking about a rental", meeting: "Wants to meet", legal_or_complaint: "Legal or complaint", spam_or_phishing: "Spam", no_reply_needed: "No reply needed",
 };
+// Which section's colour each kind of email borrows.
+const COLOR = { maintenance: "repairs", rent_and_payments: "contractors", lease_and_renewal: "renewals", move_out: "renewals", owner: "owners", vendor: "loose", rental_enquiry: "messages", meeting: "messages", legal_or_complaint: "first" };
 const OPEN = ["waiting", "ready", "sending"];
 const ENDED = { sent: "Sent", answered: "Answered in Gmail", done: "Handled" };
 
@@ -90,7 +92,7 @@ export function Email({ desk, focus, first, go, onSend, onAct }) {
   return (
     <>
       <div className="of-bar">
-        <button className="of-chip" aria-pressed={!words && filter === "open"} onClick={() => { setFilter("open"); setFind(""); }}>To answer {desk.mail.filter(test.open).length}</button>
+        <button className="of-chip" aria-pressed={!words && filter === "open"} onClick={() => { setFilter("open"); setFind(""); }}>To answer <span>{desk.mail.filter(test.open).length}</span></button>
         <button className="of-chip" aria-pressed={!words && filter === "ended"} onClick={() => { setFilter("ended"); setFind(""); }}>Handled</button>
         <input type="search" placeholder="Search" aria-label="Search email" value={find} onChange={(e) => setFind(e.target.value)} />
       </div>
@@ -102,12 +104,14 @@ export function Email({ desk, focus, first, go, onSend, onAct }) {
               <span className="from"><b>{m.from_name || m.from_email}</b><span className="soft">{clock(m.received_at)}</span></span>
               <span className="about">
                 {m.summary || m.subject}
-                {OPEN.includes(m.status) && (m.urgency === "urgent" || m.category === "emergency") && <span className="of-tag">Urgent</span>}
-                {OPEN.includes(m.status) && m.decide && <span className="of-tag">Your decision</span>}
-                {KIND[m.category] && m.category !== "emergency" && <span className="of-tag calm">{KIND[m.category]}</span>}
-                {accounts > 1 && <span className="soft of-acct">{m.mailbox}</span>}
+                <span className="of-tags">
+                  {OPEN.includes(m.status) && (m.urgency === "urgent" || m.category === "emergency") && <span className="of-tag hot">Urgent</span>}
+                  {OPEN.includes(m.status) && m.decide && <span className="of-tag amber">Your decision</span>}
+                  {KIND[m.category] && m.category !== "emergency" && <span className="of-tag" data-s={COLOR[m.category]}>{KIND[m.category]}</span>}
+                  {accounts > 1 && <span className="soft">{m.mailbox}</span>}
+                </span>
               </span>
-              <span className="state soft">{m.problem ? <span className="late">Didn't send</span> : m.status === "ready" ? "Reply ready" : m.status === "sending" ? "Sending" : m.status === "waiting" ? "No reply yet" : ENDED[m.status]}</span>
+              <span className="state">{m.problem ? <Pill tone="red">Didn't send</Pill> : m.status === "ready" ? <Pill tone="green">Reply ready</Pill> : m.status === "waiting" ? <Pill tone="amber">No reply yet</Pill> : <Pill>{m.status === "sending" ? "Sending" : ENDED[m.status]}</Pill>}</span>
             </button>
             {open === m.id && <Letter key={m.id} m={m} claude={desk.claude} {...{ onSend, onAct }} />}
           </li>
@@ -123,6 +127,7 @@ const STATE = {
   quiet: (b) => `Stopped. It hasn't checked in since ${clock(b.seen)}. Copy the script again to reconnect it`,
   off: () => "Not connected yet",
 };
+const BADGE = { on: ["green", "On"], quiet: ["red", "Stopped"], off: ["amber", "Not set up"] };
 
 function Account({ box, onChange }) {
   const [script, setScript] = useState("");
@@ -139,7 +144,7 @@ function Account({ box, onChange }) {
   };
   return (
     <div className="of-off">
-      <h3>{box.address}</h3>
+      <h3>{box.address} {!box.through && <Pill tone={BADGE[box.state][0]}>{BADGE[box.state][1]}</Pill>}</h3>
       <p className={box.state === "quiet" ? "late" : "soft"}>{box.business}{box.calendar ? ", with its calendar" : ""}. {box.through ? `Its mail already comes in through ${box.through}, so there's nothing to do here` : STATE[box.state](box)}.</p>
       {!open ? <button className="of-link" onClick={() => setOpen(true)}>{box.state === "on" ? "Set it up again" : box.through ? "Set it up separately" : "Show the steps"}</button> : (
         <ol className="of-steps">

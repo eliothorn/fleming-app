@@ -6,18 +6,23 @@ import { plural } from "./parts";
 
 const nextMonday = (today) => { let d = addDays(today, 1); while (new Date(`${d}T12:00:00Z`).getUTCDay() !== 1) d = addDays(d, 1); return d; };
 
-function Line({ item, go, onDone, onLater, onDismiss }) {
+// In "Do these first" everything is mixed together, so each line says what it is.
+const KIND = { mail: ["email", "Email"], task: ["tasks", "Task"], chat: ["messages", "Message"], alert: ["messages", "Message"], renewal: ["renewals", "Renewal"], repair: ["repairs", "Repair"] };
+
+function Line({ kinds, item, go, onDone, onLater, onDismiss }) {
   const [step, setStep] = useState("");
   const today = eastern().date;
   const run = async (fn) => { setStep("busy"); if (!(await fn())) setStep(""); };
   const canMark = !item.fixed;
+  const kind = kinds && (KIND[String(item.key).split(":")[0]] || KIND.mail);
   return (
-    <li className="of-line">
+    <li className={`of-line${kinds ? " kinds" : ""}`} data-s={kind?.[0]}>
       {canMark ? <button className="of-check" aria-label={`Check off: ${item.title}`} title="Check off" disabled={step === "busy"} onClick={() => run(() => onDone(item))}><span aria-hidden="true" /></button> : <span />}
+      {kind && <span className="of-pill">{kind[1]}</span>}
       <div className="what">
         {item.open ? <button className="of-name" onClick={() => go(...item.open)}>{item.title}</button> : <b>{item.title}</b>}
-        {item.tag && <span className={`of-tag${/High|decision/.test(item.tag) ? "" : " calm"}`}>{item.tag}</span>}
-        {item.sub && <p className={item.late ? "late" : "soft"}>{item.sub}</p>}
+        {item.tag && <span className={`of-tag ${/High/.test(item.tag) ? "hot" : /decision/.test(item.tag) ? "amber" : ""}`} data-s={/meet/.test(item.tag) ? "messages" : undefined}>{item.tag}</span>}
+        {item.sub && <p className="soft">{item.sub}</p>}
       </div>
       <div className="do">
         {step === "later" ? <>
@@ -64,14 +69,15 @@ export default function Day({ day, status, loading, go, onDone, onLater, onDismi
       <p className="of-intro soft">{status}</p>
       {loading && <p className="of-empty of-panel" role="status">{loading}</p>}
       {day.groups.map((g) => (
-        <section key={g.k} className={`of-group${g.k === "first" ? " first" : ""}`} aria-labelledby={`g-${g.k}`}>
+        <section key={g.k} data-s={g.k} className={`of-group${g.k === "first" ? " first" : ""}`} aria-labelledby={`g-${g.k}`}>
           <header>
             <h3 id={`g-${g.k}`}>{g.label}</h3>
+            {g.items.length > 0 && <span className="of-num">{g.items.length}</span>}
             {g.note && <span className="soft">{g.note}</span>}
             {g.to && <button className="of-link" onClick={() => go(...g.to)}>{g.k === "email" ? "Open email" : g.k === "messages" ? "Open messages" : "See the whole list"}</button>}
           </header>
           <ul className="of-panel">
-            {g.items.map((x) => <Line key={x.key || x.title} item={x} {...{ go, onDone, onLater, onDismiss }} />)}
+            {g.items.map((x) => <Line key={x.key || x.title} item={x} kinds={g.k === "first"} {...{ go, onDone, onLater, onDismiss }} />)}
             {g.left > 0 && (
               <li className="of-rest">
                 <span className="soft">{g.items.length ? `${g.left.toLocaleString()} more after ${g.items.length === 1 ? "this" : "these"}.` : `That's enough of these for today. ${g.left.toLocaleString()} left.`}</span>

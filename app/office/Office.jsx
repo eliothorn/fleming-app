@@ -11,7 +11,7 @@ import { Email, EmailSetup } from "./Email";
 import Install from "./Install";
 import Messages from "./Messages";
 import Owners from "./Owners";
-import { Compose, Contact, FinishRepair, List, ago, call, clock, dollars, plural, shortDate, until } from "./parts";
+import { Compose, Contact, FinishRepair, List, Pill, ago, call, clock, dollars, plural, shortDate, until } from "./parts";
 
 const RENEWALS = [
   { k: "needs", label: "Needs an offer", note: "These leases end within 120 days and Buildium says no offer has gone out." },
@@ -24,6 +24,7 @@ const RENEWALS = [
   { k: "later", label: "Not due yet", note: "Nothing to do on these yet. Leases with no end date are here too." },
 ];
 const SECTIONS = ["today", "email", "messages", "renewals", "repairs", "contractors", "loose", "owners", "setup"];
+const SOON = ["needs", "waiting", "review", "accepted", "declined"]; // renewals where the end date still matters
 const TWO_MINUTES = 2 * 60 * 1000;
 
 // The section lives in the address, so Back works and a page can be bookmarked.
@@ -239,18 +240,18 @@ export default function Office({ me }) {
       <div className="of-body">
         <nav className="of-nav" aria-label="Sections">
           {nav.map((s) => (
-            <button key={s.k} aria-current={section === s.k ? "page" : undefined} onClick={() => go(s.k)}>
+            <button key={s.k} data-s={s.k} aria-current={section === s.k ? "page" : undefined} onClick={() => go(s.k)}>
               <span>{s.label}</span>{s.n > 0 && <span className="n">{s.n}</span>}
             </button>
           ))}
         </nav>
-        <label className="of-pick">Show
+        <label className="of-pick" data-s={section}>Show
           <select value={section} onChange={(e) => go(e.target.value)}>
             {nav.map((s) => <option key={s.k} value={s.k}>{s.label}{s.n > 0 ? ` (${s.n})` : ""}</option>)}
           </select>
         </label>
 
-        <main>
+        <main data-s={section}>
           {signedOut && <div className="of-say" role="alert"><span>You&apos;ve been signed out.</span><a className="of-link" href="/office/sign-in">Sign in again</a></div>}
           {say && <div className="of-say float" role="status"><span>{say.text}</span><span>{say.undo && <button className="of-link" onClick={say.undo}>Undo</button>}<button className="of-link" onClick={() => setSay(null)}>OK</button></span></div>}
           {logFailed && <div className="of-say" role="status"><span>The list of what&apos;s already been emailed didn&apos;t load, so check before sending something twice.</span></div>}
@@ -280,9 +281,9 @@ export default function Office({ me }) {
                 cols={[
                   { h: "Tenant", v: (r) => r.who },
                   { h: "Home", v: (r) => r.place },
-                  { h: "Lease ends", v: (r) => (r.ends ? <span className={r.group === "needs" && r.daysLeft <= 60 ? "late" : ""}>{shortDate(r.ends)}<small>{r.daysLeft < 0 ? `${plural(-r.daysLeft, "day")} ago` : until(r.daysLeft)}</small></span> : "No end date") },
+                  { h: "Lease ends", nw: true, v: (r) => (r.ends ? <>{shortDate(r.ends)}<small><Pill tone={!SOON.includes(r.group) ? "" : r.daysLeft <= 30 ? "red" : r.daysLeft <= 90 ? "amber" : ""}>{r.daysLeft < 0 ? `${plural(-r.daysLeft, "day")} ago` : until(r.daysLeft)}</Pill></small></> : "No end date") },
                   { h: "Rent", v: (r) => (r.rent ? dollars(r.rent) : "Not set") },
-                  { h: "Offer sent", v: (r) => (r.offerSent ? shortDate(r.offerSent) : pending ? "Checking" : "None found") },
+                  { h: "Offer sent", v: (r) => (r.offerSent ? <Pill tone="green">{shortDate(r.offerSent)}</Pill> : <Pill>{pending ? "Checking" : "None found"}</Pill>) },
                 ]}
                 details={(r) => [
                   ["Contact", <Contact key="c" email={r.email} phone={r.phone} />],
@@ -318,9 +319,9 @@ export default function Office({ me }) {
                 cols={[
                   { h: "Request", v: (r) => r.title, tag: (r) => r.urgent && "High priority" },
                   { h: "Home", v: (r) => <>{r.place}{r.who && <small>{r.who}</small>}</> },
-                  { h: "Reported", v: (r) => <>{shortDate(r.opened)}</> },
-                  { h: "Last update", v: (r) => <span className={r.idle > 14 ? "late" : ""}>{ago(r.idle)}</span> },
-                  { h: "Contractor", v: (r) => r.contractor || "None" },
+                  { h: "Reported", nw: true, v: (r) => <>{shortDate(r.opened)}</> },
+                  { h: "Last update", v: (r) => <Pill tone={r.idle > 45 ? "red" : r.idle > 14 ? "amber" : "green"}>{ago(r.idle)}</Pill> },
+                  { h: "Contractor", v: (r) => r.contractor || <Pill>None</Pill> },
                 ]}
                 details={(r) => [
                   ["What they wrote", r.detail || "No description"],
@@ -348,8 +349,8 @@ export default function Office({ me }) {
                   { h: "Contractor", v: (v) => v.name },
                   { h: "Type", v: (v) => v.kind || "Not set" },
                   { h: `Paid in ${data.taxYear}`, v: (v) => dollars(v.paid) },
-                  { h: "Tax number", v: (v) => (v.needsW9 ? <span className="late">Missing</span> : "On file") },
-                  { h: "Insurance", v: (v) => (!v.insuredUntil ? "No date" : v.needsInsurance ? <span className="late">Ended {shortDate(v.insuredUntil)}</span> : `Until ${shortDate(v.insuredUntil)}`) },
+                  { h: "Tax number", v: (v) => (v.needsW9 ? <Pill tone="red">Missing</Pill> : <Pill tone="green">On file</Pill>) },
+                  { h: "Insurance", v: (v) => (!v.insuredUntil ? <Pill tone="amber">No date</Pill> : v.needsInsurance ? <Pill tone="red">Ended {shortDate(v.insuredUntil)}</Pill> : <Pill tone="green">Until {shortDate(v.insuredUntil)}</Pill>) },
                 ]}
                 details={(v) => [["Contact", <Contact key="c" email={v.email} phone={v.phone} />]]}
                 letter={(v) => ({ ...contractorPaperwork(v, me, data.taxYear), to: v.email, label: v.needsW9 ? "Ask for W-9" : "Ask for insurance" })}
@@ -371,8 +372,8 @@ export default function Office({ me }) {
                 cols={[
                   { h: "To-do", v: (t) => t.title },
                   { h: "Home", v: (t) => t.place || "None" },
-                  { h: "Added", v: (t) => shortDate(t.opened) },
-                  { h: "Last update", v: (t) => ago(t.idle) },
+                  { h: "Added", nw: true, v: (t) => shortDate(t.opened) },
+                  { h: "Last update", v: (t) => <Pill tone={t.idle > 90 ? "red" : t.idle > 30 ? "amber" : "green"}>{ago(t.idle)}</Pill> },
                 ]}
                 details={(t) => [["Notes", t.detail || "No notes"], ["Type", t.contact ? "Message from someone" : "To-do"]]}
                 {...shared} />
@@ -386,7 +387,7 @@ export default function Office({ me }) {
                   { h: "Vendor", v: (b) => b.vendor },
                   { h: "For", v: (b) => b.memo || "No note" },
                   { h: "Amount", v: (b) => money(b.amount) },
-                  { h: "Due", v: (b) => <>{shortDate(b.due)}<small>{ago(b.late)}</small></> },
+                  { h: "Due", nw: true, v: (b) => <>{shortDate(b.due)}<small><Pill tone={b.late > 365 ? "red" : "amber"}>{ago(b.late)}</Pill></small></> },
                 ]}
                 details={(b) => [["Bill number", b.number || "None"], ["For", b.memo || "No note"]]}
                 {...shared} />
