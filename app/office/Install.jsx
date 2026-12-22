@@ -9,7 +9,10 @@ export default function Install() {
   const [help, setHelp] = useState(false);
   useEffect(() => {
     const own = window.matchMedia("(display-mode: standalone)");
-    const check = () => setShow(!own.matches && window.matchMedia("(min-width: 901px) and (hover: hover)").matches);
+    // Not a check for a mouse: a laptop with a touchscreen can say it has none.
+    const ua = navigator.userAgent;
+    const handheld = /Android|iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 0);
+    const check = () => setShow(!own.matches && !handheld && window.matchMedia("(min-width: 901px)").matches);
     const ready = (e) => { e.preventDefault(); setAsk(e); };
     const done = () => setShow(false);
     check();
