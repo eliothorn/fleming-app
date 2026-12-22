@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/ui/Icon";
 import { completeBrowserSignIn } from "@/lib/auth/client";
+import { afterSignIn } from "@/lib/auth/next";
 
 export default function AuthCallback() {
   const router = useRouter();
@@ -18,7 +19,7 @@ export default function AuthCallback() {
       if (res?.error) { setError(res.error); return; }
       // Drop the tokens from the address bar before moving on.
       window.history.replaceState({}, "", "/auth/callback");
-      router.replace("/app");
+      router.replace(afterSignIn());
       router.refresh();
     })();
     return () => { cancelled = true; };

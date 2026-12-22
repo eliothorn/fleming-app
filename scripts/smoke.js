@@ -101,6 +101,11 @@ async function publicSafety() {
     ["map", "/api/buildium/map", "GET"],
     ["vacancies", "/api/buildium/vacancies", "GET"],
     ["owner reports", "/api/reports/owner", "GET"],
+    ["lease renewals", "/api/buildium/renewals", "GET"],
+    ["office dashboard lists", "/api/office", "GET"],
+    ["office dashboard rent", "/api/office?part=rent", "GET"],
+    ["office dashboard email", "/api/office/email", "POST"],
+    ["office dashboard log", "/api/office/log", "POST"],
     ["assignment notices", "/api/notify/assignment", "POST"],
     // The two writes. Anonymous must never reach the broker's account.
     ["work-order creation", "/api/buildium/orders", "POST"],
@@ -185,6 +190,32 @@ async function roleScoping() {
   for (const role of ["resident", "owner", "vendor", "applicant"]) {
     const r = await req("/api/reports/owner", { cookie: cookies[role] });
     check(`${role} GET /api/reports/owner → 403`, r.status === 403, `got ${r.status}`);
+  }
+
+  // Renewals carry every tenant's name, contact details and rent.
+  for (const role of ["resident", "owner", "vendor", "applicant"]) {
+    const r = await req("/api/buildium/renewals", { cookie: cookies[role] });
+    check(`${role} GET /api/buildium/renewals → 403`, r.status === 403, `got ${r.status}`);
+  }
+  const empRenewals = await req("/api/buildium/renewals?summary=1", { cookie: cookies.employee });
+  check("employee renewal counts load", empRenewals.status === 200 && Number.isInteger(empRenewals.json?.counts?.needs), `got ${empRenewals.status}`);
+
+  // The office dashboard: everyone's contact details, and it can send email.
+  for (const role of ["resident", "owner", "vendor", "applicant"]) {
+    for (const [method, path] of [["GET", "/api/office"], ["GET", "/api/office?part=rent"], ["POST", "/api/office/email"], ["POST", "/api/office/log"]]) {
+      const r = await req(path, { method, cookie: cookies[role], ...(method === "POST" ? { body: {} } : {}) });
+      check(`${role} ${method} ${path} → 403`, r.status === 403, `got ${r.status}`);
+    }
+    const page = await req("/office", { cookie: cookies[role] });
+    check(`${role} opening /office goes to the app`, page.status === 307 && !/Lease renewals/.test(page.text), `got ${page.status}`);
+  }
+  const office = await req("/api/office", { cookie: cookies.employee });
+  check("employee office lists load", office.status === 200 && Array.isArray(office.json?.repairs), `got ${office.status}`);
+  check("office lists carry no tax numbers", !/TaxPayer|\b\d{3}-\d{2}-\d{4}\b|\b\d{2}-\d{7}\b/.test(office.text));
+  const mail = { kind: "repair", ref: "1", to: "someone@example.com", subject: "Test", text: "Hello" };
+  for (const [what, patch] of [["a blank left in it", { text: "Rent is $____" }], ["two addresses", { to: "a@example.com, b@example.com" }], ["an unknown kind", { kind: "other" }], ["no text", { text: " " }]]) {
+    const r = await req("/api/office/email", { method: "POST", cookie: cookies.employee, body: { ...mail, ...patch } });
+    check(`office email with ${what} is refused`, r.status === 400, `got ${r.status}`);
   }
 
   // Notifying on assignment sends real email; only staff may trigger it.

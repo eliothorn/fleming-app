@@ -330,6 +330,14 @@ function EmployeeHome({me,orders,onNav,onOrder,onMessage,role,setRole}) {
           ))}
         </div>
       </div>
+      <RenewalsCard onOpen={()=>onNav("renewals")} />
+      <a href="/office" style={{margin:"12px 16px 0",background:"#fff",borderRadius:18,padding:16,border:`1px solid ${C.border}`,boxShadow:C.shadowSm,color:C.text,textDecoration:"none",display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexShrink:0}}>
+        <span>
+          <span style={{display:"block",fontSize:15,fontWeight:700,letterSpacing:"-.01em"}}>Office dashboard</span>
+          <span style={{display:"block",fontSize:12.5,color:C.muted,marginTop:3,lineHeight:1.45}}>Repairs, move-outs, W-9s and rent. Works best on a computer.</span>
+        </span>
+        <span style={{fontSize:12,color:C.primary,fontWeight:600,flexShrink:0}}>Open →</span>
+      </a>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"20px 16px 10px"}}>
         <span style={{fontSize:15,fontWeight:700,color:C.text,letterSpacing:"-.01em"}}>Needs attention</span>
         <span onClick={()=>onNav("orders")} style={{fontSize:12,color:C.primary,fontWeight:600,cursor:"pointer"}}>See all →</span>
@@ -3858,6 +3866,270 @@ function AvailableScreen({onBack,backRef,role,setRole}) {
 }
 
 
+// ── LEASE RENEWALS ────────────────────────────────────────────────────────────
+// Every lease coming up for renewal, when its offer was emailed, and where it
+// stands. Read only: offers are still sent from Buildium.
+const RENEWAL_GROUPS = {
+  needs:   {chip:"Needs an offer",   tag:"No offer yet",    tone:C.pending,   note:"These leases end soon and Buildium says no offer has been sent."},
+  waiting: {chip:"Waiting",          tag:"Waiting",         tone:C.scheduled, note:"The offer is out and the tenant hasn't finished answering."},
+  review:  {chip:"Needs review",     tag:"Needs review",    tone:C.review,    note:"Buildium is waiting for someone in the office to look at these."},
+  accepted:{chip:"Accepted",         tag:"Accepted",        tone:C.done,      note:"The tenant said yes. The lease still shows its old end date."},
+  declined:{chip:"Declined",         tag:"Declined",        tone:C.urgent,    note:"The offer was turned down."},
+  check:   {chip:"Check status",     tag:"Check status",    tone:C.pending,   note:"Buildium still shows an open offer, but the lease already runs well past the usual renewal window. Most likely it was renewed and the status was never updated."},
+  renewed: {chip:"Renewed",          tag:"Renewed",         tone:C.done,      note:"Renewed in the last six months, or accepted with the new end date already in."},
+  later:   {chip:"Not due yet",      tag:"Not due yet",     tone:{bg:C.sunken,text:C.muted,border:C.border}, note:"Nothing to do on these yet. Leases with no end date are here too."},
+};
+const plural = (n,one,many=one+"s") => `${n} ${n===1?one:many}`;
+const daysApart = (from,to) => Math.round((Date.parse(to)-Date.parse(from))/864e5);
+const leaseEndText = (r) => r.daysLeft==null ? "No end date"
+  : r.daysLeft<0 ? `Ended ${plural(-r.daysLeft,"day")} ago` : r.daysLeft===0 ? "Ends today" : `Ends in ${plural(r.daysLeft,"day")}`;
+const renewalPlace = (r) => [r.property,r.unit&&!r.property.endsWith(r.unit)?`Unit ${r.unit}`:""].filter(Boolean).join(" · ");
+const renewalNames = (r) => r.tenants.map(t=>t.name).filter(Boolean).join(", ")||"No tenant name";
+
+const RenewalTag = ({group}) => {
+  const g=RENEWAL_GROUPS[group];
+  return <span style={{fontSize:10.5,fontWeight:700,padding:"3px 9px",borderRadius:20,background:g.tone.bg,color:g.tone.text,border:`1px solid ${g.tone.border}`,whiteSpace:"nowrap",flexShrink:0}}>{g.tag}</span>;
+};
+
+// When the offer went out, in words. `reading` is true while older emails are
+// still being checked, when "no email found" would be a guess.
+function offerText(r,reading) {
+  if(r.offerSent) return `${["renewed","later"].includes(r.group)?"Last offer":"Offer"} sent ${fmtDate(r.offerSent)}`;
+  if(["needs","later"].includes(r.group)) return "No offer sent yet";
+  return reading?"Looking for the offer email…":"No offer email found";
+}
+
+// The counts, on the office home screen.
+let lastRenewalCounts = null;
+function RenewalsCard({onOpen}) {
+  const [counts,setCounts]=useState(lastRenewalCounts);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    let alive=true;
+    fetch("/api/buildium/renewals?summary=1",{cache:"no-store"}).then(r=>r.json()).then(j=>{
+      if(!alive) return;
+      if(j.counts){ lastRenewalCounts=j.counts; setCounts(j.counts); setFailed(false); } else setFailed(true);
+    }).catch(()=>alive&&setFailed(true));
+    return ()=>{alive=false;};
+  },[]);
+  return (
+    <button onClick={()=>onOpen()} style={{margin:"12px 16px 0",background:"#fff",borderRadius:18,padding:16,border:`1px solid ${C.border}`,boxShadow:C.shadowSm,textAlign:"left",fontFamily:"inherit",color:C.text,cursor:"pointer",flexShrink:0}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+        <span style={{fontSize:15,fontWeight:700,letterSpacing:"-.01em"}}>Lease renewals</span>
+        <span style={{fontSize:12,color:C.primary,fontWeight:600}}>See all →</span>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+        {[["needs","Need an offer"],["waiting","Waiting"],["review","Need review"]].map(([k,label])=>{
+          const t=RENEWAL_GROUPS[k].tone;
+          return (
+            <div key={k} style={{textAlign:"center",padding:"8px 6px",borderRadius:10,background:t.bg,border:`1px solid ${t.border}`}}>
+              <div style={{fontSize:26,fontWeight:600,color:t.text,lineHeight:1,fontFamily:C.display}}>{counts?counts[k]:"…"}</div>
+              <div style={{fontSize:10,fontWeight:600,color:t.text,marginTop:2}}>{label}</div>
+            </div>
+          );
+        })}
+      </div>
+      {(failed&&!counts)?<div style={{fontSize:11.5,color:C.faint,marginTop:9}}>Couldn't load the counts just now. Tap to try again.</div>
+        :counts?.needsSoon>0&&<div style={{fontSize:11.5,color:C.body,marginTop:9}}>{plural(counts.needsSoon,"lease ends","leases end")} within 60 days with no offer sent.</div>}
+    </button>
+  );
+}
+
+function RenewalDetail({r,reading,onBack}) {
+  const facts=[
+    ["Lease ends",r.ends?`${fmtDate(r.ends)} (${leaseEndText(r).toLowerCase()})`:"No end date"],
+    [["renewed","later"].includes(r.group)?"Last offer sent":"Offer sent",r.offerSent?`${fmtDate(r.offerSent)}${r.ends&&r.offerSent<r.ends&&["waiting","review","accepted","declined","needs"].includes(r.group)?`, ${plural(daysApart(r.offerSent,r.ends),"day")} before the lease ends`:""}`:offerText(r,reading)],
+    ["Rent now",r.rent?`${money(r.rent)} a month`:"Not in Buildium"],
+    ["Lease began",r.starts?fmtDate(r.starts):"Not in Buildium"],
+    ["If nobody renews",!r.ends?"Already has no end date":r.rollsOver?"Goes month to month":"The lease ends on that date"],
+    ...(r.renewedOn?[["Renewed on",fmtDate(r.renewedOn)]]:[]),
+  ];
+  const what={offer:"Renewal offer",followup:"Follow-up",increase:"Rent increase notice"};
+  const head={fontSize:13.5,fontWeight:700,color:C.text,marginBottom:8};
+  const box={background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"14px 15px"};
+  const line=(i)=>({display:"flex",justifyContent:"space-between",gap:14,fontSize:12.5,padding:"8px 0",borderTop:i?`1px solid ${C.border}`:"none"});
+  return (
+    <div style={{flex:1,overflowY:"auto"}}>
+      <div className="fl-safe-top" style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
+        <button className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",background:"none",border:"none",fontFamily:"inherit",marginBottom:6}}>← Lease renewals</button>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10}}>
+          <div style={{minWidth:0}}>
+            <div style={{fontSize:20,fontWeight:600,color:C.text,fontFamily:C.display,lineHeight:1.2}}>{renewalNames(r)}</div>
+            <div style={{fontSize:12,color:C.faint,marginTop:3}}>{renewalPlace(r)}</div>
+          </div>
+          <RenewalTag group={r.group} />
+        </div>
+      </div>
+      <div style={{padding:"14px 16px 24px",display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:12,color:C.body,lineHeight:1.5}}>{RENEWAL_GROUPS[r.group].note}{r.group==="needs"&&r.offerSent?` But an offer email went out ${fmtDate(r.offerSent)}, so check it in Buildium.`:""}</div>
+        <div style={box}>
+          {facts.map(([k,v],i)=>(
+            <div key={k} style={line(i)}><span style={{color:C.faint,flexShrink:0}}>{k}</span><span style={{color:C.text,fontWeight:600,textAlign:"right"}}>{v}</span></div>
+          ))}
+        </div>
+        <div style={box}>
+          <div style={head}>Emails sent</div>
+          {r.emails.map((e,i)=>(
+            <div key={i} style={line(i)}><span style={{color:C.text}}>{what[e.kind]}{e.by&&<span style={{color:C.faint}}> from {e.by}</span>}</span><span style={{color:C.text,fontWeight:600,flexShrink:0}}>{fmtDate(e.date)}</span></div>
+          ))}
+          {!r.emails.length&&<div style={{fontSize:12,color:C.faint,lineHeight:1.5}}>{reading?"Still checking the office's sent email…":"None found in the last year of email sent from Buildium."}</div>}
+        </div>
+        {r.history.length>0&&(
+          <div style={box}>
+            <div style={head}>Lease terms and rent</div>
+            {r.history.map((t,i)=>{
+              const before=r.history[i+1];
+              const change=t.rent&&before?.rent?t.rent-before.rent:0;
+              return (
+                <div key={i} style={line(i)}>
+                  <span style={{color:C.text}}>{fmtDate(t.from)} to {t.to?fmtDate(t.to):"no end date"}</span>
+                  <span style={{color:C.text,fontWeight:600,textAlign:"right",flexShrink:0}}>{t.rent?money(t.rent):""}{change!==0&&<span style={{display:"block",fontSize:11,fontWeight:500,color:C.faint}}>{change>0?"up":"down"} {money(Math.abs(change))}</span>}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div style={box}>
+          <div style={head}>Contact</div>
+          {r.tenants.map((t,i)=>(
+            <div key={i} style={{padding:"8px 0",borderTop:i?`1px solid ${C.border}`:"none",fontSize:12.5}}>
+              <div style={{color:C.text,fontWeight:600}}>{t.name}</div>
+              <div style={{display:"flex",flexWrap:"wrap",columnGap:16}}>
+                {t.phone&&<a className="fl-tap" href={`tel:${t.phone.replace(/[^\d+]/g,"")}`} style={{color:C.primary,fontWeight:600}}>{t.phone}</a>}
+                {t.email&&<a className="fl-tap" href={`mailto:${t.email}`} style={{color:C.primary,fontWeight:600,wordBreak:"break-all"}}>{t.email}</a>}
+                {!t.phone&&!t.email&&<span style={{color:C.faint,paddingTop:4}}>No phone or email in Buildium</span>}
+              </div>
+            </div>
+          ))}
+          {!r.tenants.length&&<div style={{fontSize:12,color:C.faint}}>No tenant listed on this lease.</div>}
+        </div>
+        <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}>The new rent that was offered isn't shown because Buildium doesn't share it with other apps.</div>
+      </div>
+    </div>
+  );
+}
+
+function RenewalsScreen({onBack,backRef,role,setRole}) {
+  const [data,setData]=useState(null);
+  const [error,setError]=useState("");
+  const [group,setGroup]=useState(null);
+  const [find,setFind]=useState("");
+  const [openId,setOpenId]=useState(null);
+  const listRef=useRef(null);
+  const scrollAt=useRef(0);
+
+  // The leases arrive first, then the dates. Finding who each offer email went to
+  // takes a couple of minutes the very first time, so this keeps asking while
+  // there are more to read, newest first, and stops if a round gets nowhere.
+  useEffect(()=>{
+    let alive=true;
+    (async()=>{
+      const ask=(q="")=>fetch(`/api/buildium/renewals${q}`,{cache:"no-store"}).then(r=>r.json()).catch(()=>({}));
+      const first=await ask("?quick=1");
+      if(!alive) return;
+      if(!first.renewals){ setError(first.error||"The renewals couldn't be loaded just now."); return; }
+      setData({...first,quick:true});
+      let left=Infinity;
+      for(;;){
+        const j=await ask();
+        if(!alive) return;
+        if(!j.renewals){ setData(d=>({...d,quick:false,stopped:true})); return; }
+        const stuck=j.pending>=left;
+        setData({...j,stopped:stuck&&j.pending>0});
+        lastRenewalCounts=j.counts;
+        if(!j.pending||stuck) return;
+        left=j.pending;
+      }
+    })();
+    return ()=>{alive=false;};
+  },[]);
+
+  const open=data?.renewals.find(r=>r.id===openId);
+  // Android's Back button closes an open lease before it leaves the list.
+  useEffect(()=>{
+    if(!backRef) return;
+    backRef.current=openId?()=>setOpenId(null):null;
+    return ()=>{ backRef.current=null; };
+  },[openId,backRef]);
+  // Coming back from a lease returns to the same place in the list.
+  useEffect(()=>{ if(!openId&&listRef.current) listRef.current.scrollTop=scrollAt.current; },[openId]);
+
+  const reading=Boolean(data&&!data.stopped&&(data.quick||data.pending));
+  if(open) return <RenewalDetail r={open} reading={reading} onBack={()=>setOpenId(null)} />;
+
+  const rows=data?.renewals||[];
+  const count=(g)=>rows.filter(r=>r.group===g).length;
+  const groups=Object.keys(RENEWAL_GROUPS).filter(g=>count(g)>0);
+  const shown=groups.includes(group)?group:groups[0];
+  const q=find.trim().toLowerCase();
+  // A search looks through every lease, not only the group on screen.
+  const list=q?rows.filter(r=>`${renewalNames(r)} ${renewalPlace(r)}`.toLowerCase().includes(q)):rows.filter(r=>r.group===shown);
+
+  return (
+    <div ref={listRef} style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
+      <AppHeader role={role} setRole={setRole} />
+      <div style={{background:"#fff",padding:"14px 20px 14px",borderBottom:`1px solid ${C.border}`,flexShrink:0}}>
+        <button className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",background:"none",border:"none",fontFamily:"inherit",marginBottom:6}}>← Home</button>
+        <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Lease renewals</div>
+        <div style={{fontSize:11.5,color:C.faint,marginTop:2}}>
+          {!data?(error?"":"Loading the leases from Buildium…"):reading?`Finding when offers were sent${data.quick?"…":`: ${data.total-data.pending} of ${data.total} emails checked`}`:`${plural(rows.length,"current lease")}, straight from Buildium`}
+        </div>
+        {data&&(
+          <input value={find} onChange={e=>setFind(e.target.value)} placeholder="Find a tenant or address" aria-label="Find a tenant or address" style={{width:"100%",boxSizing:"border-box",marginTop:12,minHeight:44,padding:"10px 13px",borderRadius:12,border:`1.5px solid ${C.border}`,background:C.sunken,fontSize:16,fontFamily:"inherit",color:C.text,outline:"none"}} />
+        )}
+      </div>
+
+      <div style={{padding:"12px 0 20px",display:"flex",flexDirection:"column",gap:10}}>
+        {error&&(
+          <div style={{margin:"0 16px",display:"flex",gap:9,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:"#FEF2F2",border:"1px solid #FECACA"}}>
+            <Icon name="warning" size={16} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
+            <span style={{fontSize:11.5,color:"#B91C1C",lineHeight:1.45}}>{error}</span>
+          </div>
+        )}
+        {data?.stopped&&(
+          <div style={{margin:"0 16px",fontSize:11.5,color:C.pending.text,lineHeight:1.5}}>{data.pending?`${plural(data.pending,"email")} couldn't be checked just now`:"The office's sent email couldn't be checked just now"}, so some sent dates may be missing. Open this again in a few minutes.</div>
+        )}
+        {data&&!q&&(
+          <>
+            <div style={{display:"flex",gap:7,overflowX:"auto",padding:"0 16px",flexShrink:0}}>
+              {groups.map(g=>{
+                const on=g===shown;
+                return <button key={g} aria-pressed={on} onClick={()=>setGroup(g)} style={{minHeight:40,padding:"8px 13px",borderRadius:20,whiteSpace:"nowrap",flexShrink:0,fontFamily:"inherit",fontSize:12.5,fontWeight:600,cursor:"pointer",background:on?C.primary:"#fff",color:on?"#fff":C.text,border:`1px solid ${on?C.primary:C.border}`}}>{RENEWAL_GROUPS[g].chip} {count(g)}</button>;
+              })}
+            </div>
+            {shown&&<div style={{padding:"0 16px",fontSize:12,color:C.body,lineHeight:1.5}}>{RENEWAL_GROUPS[shown].note}</div>}
+          </>
+        )}
+        <div style={{padding:"0 16px",display:"flex",flexDirection:"column",gap:10}}>
+          {data&&list.length===0&&<div style={{fontSize:12.5,color:C.faint,padding:"12px 0"}}>{q?"No lease matches that name or address.":"No leases to show."}</div>}
+          {list.map(r=>{
+            const last=r.emails[0];
+            return (
+              <button key={r.id} className="fl-card" onClick={()=>{ scrollAt.current=listRef.current?.scrollTop||0; setOpenId(r.id); }} style={{...rowBtn,display:"block"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10}}>
+                  <div style={{minWidth:0}}>
+                    <div style={{fontSize:14,fontWeight:700,color:C.text,lineHeight:1.3}}>{renewalNames(r)}</div>
+                    <div style={{fontSize:12,color:C.faint,marginTop:2}}>{renewalPlace(r)}</div>
+                  </div>
+                  {q&&<RenewalTag group={r.group} />}
+                </div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end",gap:10,marginTop:9,fontSize:12,lineHeight:1.5}}>
+                  <div style={{color:C.body}}>
+                    <div style={{fontWeight:600,color:r.group==="needs"&&r.daysLeft<=60?C.urgent.text:C.text}}>{leaseEndText(r)}{r.ends&&<span style={{fontWeight:400,color:C.faint}}> · {fmtDate(r.ends)}</span>}</div>
+                    <div>{offerText(r,reading)}{last&&last.kind==="followup"&&r.offerSent&&last.date>r.offerSent?`, last follow-up ${fmtDate(last.date)}`:""}</div>
+                  </div>
+                  {r.rent&&<div style={{textAlign:"right",flexShrink:0,fontWeight:600,color:C.text}}>${r.rent.toLocaleString("en-US")}<span style={{fontWeight:400,color:C.faint}}>/mo</span></div>}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 // ── MAP ───────────────────────────────────────────────────────────────────────
 // Where the open work is.
 //
@@ -3999,6 +4271,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   const [chatTarget,setChatTarget] = useState(null);
   const chatBack = useRef(null);
   const rentalBack = useRef(null);
+  const renewalBack = useRef(null);
   const openChat = useCallback((t)=>{ setChatTarget(t); setScreen("messages"); },[]);
   const chatOpened = useCallback(()=>setChatTarget(null),[]);
   useEffect(()=>{
@@ -4023,6 +4296,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
     switch (screen) {
       case "home":      minimizeNativeApp(); return;
       case "messages":  if (chatBack.current) chatBack.current(); else handleNav("home"); return;
+      case "renewals":  if (renewalBack.current) renewalBack.current(); else handleNav("home"); return;
       case "available": if (rentalBack.current) rentalBack.current(); else handleNav("home"); return;
       case "assign":    setScreen("detail"); return;
       case "templates": setScreen("inspection"); return;
@@ -4091,7 +4365,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
     : <OwnerHome me={me} inspections={inspections} balances={initial.balances} properties={initial.properties} balancesEnabled={initial.balancesEnabled!==false} role={role} setRole={handleSetRole} />;
 
   const sharedProps = {role, setRole:handleSetRole, canViewAs, me, properties:initial.properties};
-  const navActive = ["detail","assign","inspection","inspections","neworder","templates","ownerreport","rollout","map"].includes(screen) ? "orders" : screen==="available" ? "home" : screen;
+  const navActive = ["detail","assign","inspection","inspections","neworder","templates","ownerreport","rollout","map"].includes(screen) ? "orders" : ["available","renewals"].includes(screen) ? "home" : screen;
 
   // One place that knows what is real: the live vendor roster, and whether
   // writes/notifications actually reach anywhere (they don't while Buildium is
@@ -4155,6 +4429,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
         {screen==="map"        && <MapScreen         onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="ownerreport"&& <OwnerReportScreen onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="rollout"    && <RolloutScreen     onBack={()=>handleNav("home")} {...sharedProps} />}
+        {screen==="renewals"   && role==="employee" && <RenewalsScreen onBack={()=>handleNav("home")} backRef={renewalBack} {...sharedProps} />}
         {screen==="available"  && <AvailableScreen   onBack={()=>handleNav("home")} backRef={rentalBack} {...sharedProps} />}
         {screen==="templates"  && <TemplatesScreen   onBack={()=>setScreen("inspection")} templates={templates} setTemplates={setTemplates} api={api} {...sharedProps} />}
         {screen==="neworder"   && <NewWorkOrderScreen onBack={()=>setScreen("orders")} onCreated={handleCreated} {...sharedProps} />}

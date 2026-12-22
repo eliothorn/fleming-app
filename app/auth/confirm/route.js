@@ -23,6 +23,7 @@
 //
 // The template that produces these links lives in Supabase → Authentication →
 // Email Templates; see supabase/email-templates/ for the markup to paste.
+import { NEXT_COOKIE } from "@/lib/auth/next";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { isSupabaseConfigured } from "@/lib/env";
@@ -85,5 +86,8 @@ export async function GET(request) {
   cookies().set(SESSION_COOKIE, result.token, {
     httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 7,
   });
-  return NextResponse.redirect(new URL("/app", url.origin));
+  // Someone who set out for the office dashboard ends up there.
+  const office = cookies().get(NEXT_COOKIE)?.value === "office";
+  cookies().delete(NEXT_COOKIE);
+  return NextResponse.redirect(new URL(office ? "/office" : "/app", url.origin));
 }
