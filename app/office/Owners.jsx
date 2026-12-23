@@ -2,9 +2,12 @@
 // The quarterly check-in to owners: the market part once, then one email each.
 import { useEffect, useState } from "react";
 import { ownerCheckIn } from "@/lib/office/letters";
-import { Contact, List, call, plural } from "./parts";
+import Icon from "./icons";
+import { Head, List, Mark, call, plural, useOffice, whole } from "./parts";
+import { owner } from "./records";
 
-function Market({ checkin, keep, onChange, onType }) {
+// `alone` is the market part opened in the right-hand pane, where it always shows.
+function Market({ checkin, keep, onChange, onType, alone, onApproved }) {
   const key = `market:${checkin.key}`;
   const [text, setText] = useState(keep[key] ?? checkin.body);
   const [again, setAgain] = useState(false);
@@ -19,25 +22,31 @@ function Market({ checkin, keep, onChange, onType }) {
       delete keep[key];
       // Letters he already changed get the new market part too, unless he rewrote that part himself.
       for (const k of Object.keys(keep)) if (checkin.body && k.startsWith(`owner:${checkin.key}-`)) keep[k] = { ...keep[k], text: keep[k].text.replace(checkin.body, () => next.body) };
-      onChange(next); setText(next.body); if (what === "ok") setAgain(false);
+      onChange(next); setText(next.body); if (what === "ok") { setAgain(false); onApproved?.(); }
     } catch (e) { setError(e.message); }
     setBusy("");
   };
   const changed = text.trim() !== checkin.body.trim();
-  if (checkin.approved && !changed && !again) return <div className="of-panel of-off of-read"><b>Market part approved</b><button className="of-btn" onClick={() => setAgain(true)}>Read it again</button></div>;
-  return (
-    <div className="of-panel of-off of-read">
-      <label className="of-reply">The market part, the same in every email<textarea rows={Math.max(14, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0))} maxLength={6000} value={text} onChange={(e) => type(e.target.value)} placeholder="Not written yet" /></label>
-      {error && <p className="late" role="alert">{error}</p>}
-      <div className="row">
-        <button className="of-btn main" disabled={Boolean(busy) || !text.trim() || (checkin.approved && !changed)} onClick={() => run("ok", { body: text, approve: true })}>{checkin.approved && !changed ? "Approved" : busy === "ok" ? "Saving" : "I've read it, use this"}</button>
-        {changed && <button className="of-btn" disabled={Boolean(busy)} onClick={() => type(checkin.body)}>Undo my changes</button>}
-        {checkin.approved && !changed && <button className="of-btn" onClick={() => setAgain(false)}>Close</button>}
-        {checkin.canWrite && <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("write", { write: true })}>{busy === "write" ? "Looking things up, about a minute" : "Replace this with newer figures"}</button>}
-      </div>
+  if (checkin.approved && !changed && !again && !alone) return <div className="of-read shut"><b><Icon name="check" size={19} />Market part approved</b><button className="of-btn" onClick={() => setAgain(true)}>Read it again</button></div>;
+  const form = (
+    <div className={`of-read${alone ? " of-answer" : ""}`}>
+      <div className="over">
+      <label className="of-reply"><span>The market part, the same in every email</span><textarea rows={Math.max(14, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0))} maxLength={6000} value={text} onChange={(e) => type(e.target.value)} placeholder="Not written yet" /></label>
       {checkin.sources.length > 0 && <details className="of-earlier"><summary>Where each figure came from</summary><ul>{checkin.sources.map((s) => <li key={s.fact + s.url}>{s.fact}. <a href={s.url} target="_blank" rel="noreferrer">{new URL(s.url).hostname.replace(/^www\./, "")}</a></li>)}</ul></details>}
+      </div>
+      <div className="foot" ref={whole}>
+        {error && <p className="late" role="alert">{error}</p>}
+        <div className="row">
+          <button className="of-btn main" disabled={Boolean(busy) || !text.trim() || (checkin.approved && !changed)} onClick={() => run("ok", { body: text, approve: true })}>{checkin.approved && !changed ? "Approved" : busy === "ok" ? "Saving" : "I've read it, use this"}</button>
+          {changed && <button className="of-btn" disabled={Boolean(busy)} onClick={() => type(checkin.body)}>Undo my changes</button>}
+          {checkin.approved && !changed && !alone && <button className="of-btn" onClick={() => setAgain(false)}>Close</button>}
+          {checkin.canWrite && <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("write", { write: true })}>{busy === "write" ? "Looking things up, about a minute" : "Replace this with newer figures"}</button>}
+        </div>
+      </div>
     </div>
   );
+  if (!alone) return form;
+  return <article className="of-item" data-s="owners"><Head mark={{ icon: "chart" }} title="Read the market part" sub={`Owner check-ins for ${checkin.name}`} /><div className="of-letter bare">{form}</div></article>;
 }
 
 // Everybody at once, only from a connected Gmail: the app's own address may send
@@ -45,14 +54,14 @@ function Market({ checkin, keep, onChange, onType }) {
 // in Office.jsx, so it carries on while he's on another tab.
 function SendAll({ letters, keep, run, onSend }) {
   const [ask, setAsk] = useState(false);
-  if (run?.busy) return <p role="status">Sending, {run.sent} of {run.total} done</p>;
+  if (run?.busy) return <p className="of-run" role="status">Sending, {run.sent} of {run.total} done</p>;
   if (letters.length < 2) {
-    if (run?.error) return <p className="late" role="alert">{run.error}</p>;
-    return run?.done ? <p role="status">All {run.sent} are on their way from your Gmail. They take a few minutes to go out.</p> : null;
+    if (run?.error) return <p className="of-run late" role="alert">{run.error}</p>;
+    return run?.done ? <p className="of-run" role="status">All {run.sent} are on their way from your Gmail. They take a few minutes to go out.</p> : null;
   }
   const changed = letters.filter((m) => keep[`owner:${m.refId}`]).length;
   return (
-    <div className="row">
+    <div className="of-run row">
       {!ask ? <button className="of-btn main" onClick={() => setAsk(true)}>Send to all {letters.length}</button> : <>
         <span>Send {plural(letters.length, "separate email")} from your Gmail, each with that owner&apos;s own homes in it?{changed > 0 && ` The ${changed === 1 ? "one you changed goes" : `${changed} you changed go`} out with your changes.`}</span>
         <button className="of-btn main" onClick={() => { setAsk(false); onSend(letters); }}>Yes, send them</button>
@@ -63,38 +72,43 @@ function SendAll({ letters, keep, run, onSend }) {
   );
 }
 
-export default function Owners({ owners, checkin, me, gmail, sample, log, keep, first, focus, pick, run, onWrite, onSendAll, onChange }) {
+export default function Owners({ owners, checkin, gmail, sample, log, first, focus, pick, run, head, onSendAll, onChange }) {
+  const { wide, me, keep, from } = useOffice();
+  const [passed, setPassed] = useState(0);
   const [, redraw] = useState(0);
   // Nothing goes out while the market part has changes he hasn't approved.
   const typed = keep[`market:${checkin.key}`];
   const ready = checkin.approved && (typed === undefined || typed.trim() === checkin.body.trim());
   const ref = (o) => `${checkin.key}-${o.id}`;
-  const build = (o) => ({ ...ownerCheckIn(o, me, { name: checkin.name, update: checkin.body }), kind: "owner", refId: ref(o), title: o.name, to: o.email, label: "Read and send" });
+  const build = (o) => ({ ...ownerCheckIn(o, me, { name: checkin.name, update: checkin.body }), kind: "owner", refId: ref(o), title: o.name, to: o.email, label: "Read and send", from });
   const left = owners.filter((o) => o.email && !log.mailed.has(`owner:${ref(o)}`));
+  const market = { checkin, keep, onChange, onType: () => redraw((x) => x + 1) };
   return (
-    <>
-      <h3 className="of-h3">1. Read the market part</h3>
-      <Market checkin={checkin} keep={keep} onChange={onChange} onType={() => redraw((x) => x + 1)} />
-      <h3 className="of-h3">2. Send them</h3>
-      <p className="of-intro soft">{ready ? "Each email starts with that owner's own homes: what's rented, what was fixed and what's still open." : checkin.approved ? "You changed the market part. Press \"I've read it, use this\" first, then these can go out." : "Approve the market part first, then these can go out."}</p>
-      {((ready && gmail) || run?.busy) && <SendAll letters={left.map(build)} keep={keep} run={run} onSend={onSendAll} />}
-      {ready && left.length > 1 && !gmail && !sample && <p className="of-intro soft">Once your Gmail is connected you can send all of them with one button. Until then, send them one at a time.</p>}
-      <List label="owners" rows={owners} kind="owner" refOf={ref}
-        filters={[{ k: "left", label: "Not sent yet", test: (o) => !log.mailed.has(`owner:${ref(o)}`) }, { k: "all", label: "Everyone", test: () => true }]}
-        first={first} focus={focus} pick={pick} empty="Every owner has been sent this one." all="See every owner"
-        cols={[
-          { h: "Owner", v: (o) => o.name, sub: (o) => (o.properties.length > 2 ? plural(o.properties.length, "property", "properties") : o.properties.join(", ")) },
-          { h: "Homes", v: (o) => `${o.homes}${o.empty > 0 ? `, ${o.empty} empty` : ""}` },
-          { h: "Open repairs", v: (o) => o.openRepairs },
-          { h: "Leases ending in 90 days", v: (o) => o.ending },
-        ]}
-        details={(o) => [
-          ["Contact", <Contact key="c" email={o.email} phone={o.phone} />],
-          ["Properties", o.properties.join("\n")],
-          ["Fixed in the last 3 months", o.finished.join("\n") || "No repairs"],
-        ]}
-        letter={(o) => (ready && !run?.busy ? build(o) : null)}
-        log={log} onWrite={onWrite} />
-    </>
+    <List rows={owners} label="owners" heads={["Owner", "Homes"]} name="owners" back="Owners" kind="owner" refOf={ref} row={owner.row} card={owner.card}
+      filters={[{ k: "left", label: "Not sent yet", test: (o) => !log.mailed.has(`owner:${ref(o)}`) }, { k: "all", label: "Everyone", test: () => true }]}
+      first={first} focus={focus} pick={pick} empty="Every owner has been sent this one." all="See every owner"
+      letter={(o) => (ready && !run?.busy ? build(o) : null)} log={log}
+      head={<>
+        {head}
+        <h3 className="of-head">1. Read the market part</h3>
+        {!wide && <Market {...market} />}
+      </>}
+      lead={{
+        id: "market", start: !ready, passed,
+        pane: <Market {...market} alone onApproved={() => setPassed((n) => n + 1)} />,
+        row: (on, show) => (
+          <div className={`of-one${on ? " on" : ""}`} data-row="market">
+            <Mark icon="chart" />
+            <div className="mid"><button className="of-title" data-pick="" aria-current={on || undefined} onClick={() => show("row")}>{ready ? "Market part approved" : "The market part"}</button><p>The same in every email</p></div>
+            {ready ? <div className="act"><button className="of-btn" onClick={() => show("act")}>Read it again</button></div> : <span className="of-tag amber">Read this first</span>}
+          </div>
+        ),
+        then: <>
+          <h3 className="of-head">2. Send them</h3>
+          <p className="of-intro">{ready ? "Each email starts with that owner's own homes: what's rented, what was fixed and what's still open." : checkin.approved ? "You changed the market part. Press \"I've read it, use this\" first, then these can go out." : "Approve the market part first, then these can go out."}</p>
+          {((ready && gmail) || run?.busy) && <SendAll letters={left.map(build)} keep={keep} run={run} onSend={onSendAll} />}
+          {ready && left.length > 1 && !gmail && !sample && <p className="of-intro">Once your Gmail is connected you can send all of them with one button. Until then, send them one at a time.</p>}
+        </>,
+      }} />
   );
 }

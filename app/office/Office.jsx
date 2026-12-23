@@ -5,33 +5,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signOut } from "@/lib/auth/client";
 import { askFor, buildDay } from "@/lib/office/day";
-import { contractorPaperwork, money, renewalFollowUp, renewalOffer, repairCheck } from "@/lib/office/letters";
+import { contractorPaperwork, renewalFollowUp, renewalOffer, repairCheck } from "@/lib/office/letters";
 import Day from "./Day";
 import { Email, EmailSetup } from "./Email";
+import Icon from "./icons";
 import Install, { useInstall } from "./Install";
 import Messages from "./Messages";
 import Owners from "./Owners";
 import Search from "./Search";
-import { Chips, Compose, Contact, FinishRepair, List, Pill, Tone, ago, call, clock, dollars, plural, shortDate, until } from "./parts";
+import { Chips, Compose, FinishRepair, Ghost, List, ListHead, Panes, Shared, call, clock, plural, useWide } from "./parts";
+import { bill, contractor, renewal, repair, todo } from "./records";
 
-// Where each renewal stands, by the group lib/buildium/renewals.js puts it in.
-const STANDS = {
-  needs: ["No offer yet", "Buildium says no offer has gone out."],
-  waiting: ["Offer is out", "The tenant hasn't finished answering."],
-  review: ["Waiting on the office", "Buildium is waiting for someone in the office to look at this one."],
-  accepted: ["Said yes, old end date", "The tenant said yes, but the lease still has its old end date."],
-  declined: ["Said no", "The offer was turned down."],
-  check: ["Probably renewed already", "Buildium still shows an open offer, but the lease already runs well past the renewal window. The status was probably never updated."],
-  renewed: ["Renewed", "Renewed in the last six months."],
-  later: ["Not due yet", "Nothing to do yet."],
-};
 const RENEWALS = [
   { k: "needs", label: "Needs an offer", has: ["needs"], note: "These leases end within 120 days or have already ended, and Buildium says no offer has gone out.", empty: "Every lease ending soon has an offer out." },
   { k: "waiting", label: "Waiting on tenant", has: ["waiting"], note: "The offer is out and the tenant hasn't finished answering.", empty: "No offers are waiting for an answer." },
   { k: "look", label: "Needs a look", has: ["review", "accepted", "declined", "check"], note: "These have an answer or a status that somebody in the office needs to deal with.", empty: "Nothing needs a look right now." },
   { k: "quiet", label: "Nothing to do", has: ["renewed", "later"], note: "Renewed in the last six months, or not due yet. Leases with no end date are here too." },
 ].map((f) => ({ ...f, was: f.has, test: (r) => f.has.includes(r.group) }));
-const SOON = ["needs", "waiting", "review", "accepted", "declined"]; // renewals where the end date still matters
 const NAMES = { today: "To-do", email: "Email", messages: "Messages", renewals: "Renewals", repairs: "Repairs", contractors: "W-9s", loose: "Loose ends", owners: "Owners", setup: "Settings" };
 const TWO_MINUTES = 2 * 60 * 1000;
 
@@ -69,6 +59,11 @@ export default function Office({ me }) {
   const pressed = useRef(false); // a tab or a button, and not the browser's Back
   const spots = useRef({}).current; // how far down each page was when he left it
   const tabs = useRef(null);
+  const wide = useWide();
+  const places = useRef({}).current; // what was picked in each list, and how far down it was
+  const [flying, setFlying] = useState([]); // letters and replies being sent this second
+  const sending = useRef(new Set()).current;
+  const [again, setAgain] = useState({}); // goes up when Undo puts words back, so they show
   const install = useInstall();
 
   const problem = (k, e) => setProblems((p) => ({ ...p, [k]: e }));
@@ -137,25 +132,28 @@ export default function Office({ me }) {
 
   const { section, first, focus } = view;
   const hashOf = (to, filter, id) => `#${[to, filter || "", id || ""].join("/").replace(/\/+$/, "")}`;
-  // Pressing a tab starts that section fresh, even the one that's already open.
-  const go = useCallback((to, filter, id) => {
+  // Pressing the tab that's already open starts it fresh. Any other tab opens on
+  // what was picked there last. `back` is for a list he's returning to.
+  const go = useCallback((to, filter, id, back) => {
     turn.current += 1;
     setFind(""); setSay((had) => (had?.undo ? had : null)); setBatch((b) => (b?.done ? null : b));
     const hash = hashOf(to, filter, id);
-    if (window.location.hash !== hash) { spots[window.location.hash] = window.scrollY; pressed.current = true; window.location.hash = hash; }
+    if (!filter && !id && !back && fromHash().section === to) for (const k of Object.keys(places)) if (k.split("-")[0] === to) delete places[k];
+    if (window.location.hash !== hash) { spots[window.location.hash] = window.scrollY; pressed.current = !back; window.location.hash = hash; }
     else { setView({ ...fromHash(), turn: turn.current }); setMail(null); window.scrollTo(0, 0); }
   }, []);
   // The next email, and a filter button, take the place of the current address,
   // so Back goes to where he came from and not through each one.
-  const move = useCallback((to, filter, id) => { pressed.current = true; window.location.replace(hashOf(to, filter, id)); }, []);
+  // The view changes at once, so nothing typed right after lands in the last one.
+  const move = useCallback((to, filter, id) => { pressed.current = true; window.location.replace(hashOf(to, filter, id)); setView({ ...fromHash(), turn: turn.current }); }, []);
   const pick = (k) => { if (window.location.hash !== hashOf(section, k)) { stay.current = true; move(section, k); } };
-  const tell = (text, undo) => setSay({ text, undo });
+  const tell = (text, undo, bad) => setSay({ text, undo, bad });
   useEffect(() => { document.title = section === "today" ? "Office dashboard" : `${NAMES[section]}, Office dashboard`; }, [section]);
   // On a phone the open tab slides into the middle of the row.
   useEffect(() => {
     const row = tabs.current?.firstChild; const open = row?.querySelector("[aria-current]");
     if (open) row.scrollLeft += open.getBoundingClientRect().left + open.offsetWidth / 2 - row.clientWidth / 2;
-  }, [section]);
+  }, [section, wide]);
 
   // ── What's loaded, put together ──
   const data = main?.data;
@@ -183,14 +181,15 @@ export default function Office({ me }) {
   const sample = /@fleming\.test$/.test(me.email);
   const checkinNow = checkin && data ? { ...checkin, left: data.owners.filter((o) => o.email && !history.mailed.has(`owner:${checkin.key}-${o.id}`)).length } : null;
 
-  const attempt = async (fn) => { try { await fn(); return true; } catch (e) { tell(e.message); return false; } };
+  const attempt = async (fn) => { try { await fn(); return true; } catch (e) { tell(e.message, null, true); return false; } };
   const desked = async (body) => { const r = await call("/api/office/mail", body); await loadDesk(); return r; };
+  const shownAgain = (key) => setAgain((n) => ({ ...n, [key]: (n[key] || 0) + 1 }));
   const undo = (outbox, restore) => () => attempt(async () => {
     const off = () => setLeaving((l) => l.filter((x) => x.id !== outbox));
     // The line stays until there's an answer, so a dropped connection can be tried again.
     const { letter } = await desked({ do: "undo", id: outbox }).catch((e) => { if (e.status === 409) off(); throw e; });
     off();
-    if (restore) restore(); else if (letter) { const { key, ...form } = letter; keep[key] = form; }
+    if (restore) restore(); else if (letter) { const { key, ...form } = letter; keep[key] = form; shownAgain(key); }
     tell("It didn't go out. What you wrote is still here.");
   });
   // One line each, because two can go out within the same minute.
@@ -199,11 +198,12 @@ export default function Office({ me }) {
     setTimeout(() => setLeaving((l) => l.filter((x) => x.id !== outbox)), 60_000);
   };
 
+  const letterOf = (f) => ({ kind: f.kind, refId: f.ref, title: f.to, to: f.to, subject: f.subject, text: f.text, failed: f.id, label: "Open it again" });
   const notices = [
     ...(main?.problem ? [{ fixed: true, title: "Buildium didn't answer at the last check", sub: `Repairs, renewals and paperwork below are from ${main.at ? clock(main.at) : "an earlier check"}. Press Refresh to try again` }] : []),
     ...(desk?.boxes || []).filter((b) => b.state === "quiet").map((b) => ({ fixed: true, title: `${b.address} stopped checking in`, sub: `New email there isn't reaching this list. The last check was ${clock(b.seen)}`, open: ["setup"], act: "Fix it" })),
     ...(desk?.claude.problem ? [{ fixed: true, title: "Replies aren't being written", sub: desk.claude.problem, open: ["setup"], act: "Open Settings" }] : []),
-    ...(desk?.failed || []).map((f) => ({ fixed: true, title: /Sent mail/.test(f.problem) ? `Check whether your email to ${f.to} was sent` : `An email to ${f.to} didn't send`, sub: `"${f.subject}". ${f.problem}`, failed: f.id, openAgain: () => write({ kind: f.kind, refId: f.ref, title: f.to, to: f.to, subject: f.subject, text: f.text, failed: f.id }) })),
+    ...(desk?.failed || []).map((f) => ({ fixed: true, title: /Sent mail/.test(f.problem) ? `Check whether your email to ${f.to} was sent` : `An email to ${f.to} didn't send`, sub: `"${f.subject}". ${f.problem}`, failed: f.id, openAgain: () => write(letterOf(f)), letter: letterOf(f) })),
     ...(desk?.late || []).map((o) => ({ fixed: true, title: `Your email to ${o.to} hasn't gone out yet`, sub: `"${o.subject}". ${o.from} hasn't picked it up. If this stays here, open Settings`, open: ["setup"], act: "Open Settings", ...(o.queued ? { takeBack: undo(o.id) } : {}) })),
     ...(problems.mail && !problems.mail.signedOut ? [{ fixed: true, title: "Your email didn't load", sub: "Press Refresh to try again" }] : []),
     ...(feed?.missing.length || (problems.feed && !problems.feed.signedOut) ? [{ fixed: true, title: "Some of the app's messages and alerts didn't load", sub: feed ? feed.missing.join(", ") : "Press Refresh to try again" }] : []),
@@ -259,12 +259,22 @@ export default function Office({ me }) {
   const SAMPLE = "This is a sample sign-in, so nothing was really sent.";
   const sent = async (m, form, r) => {
     const key = `${m.kind}:${m.refId}`;
-    setMail(null); noted(m, r); delete keep[key];
+    setMail((had) => (had && `${had.kind}:${had.refId}` === key ? null : had)); noted(m, r); delete keep[key];
     if (m.failed) await desked({ do: "dismiss", id: m.failed }).catch(() => {}); // sent again, so the old one is settled
     if (r.already) { tell(`That same email already went to ${form.to} today, so it wasn't sent again.`); await loadDesk(); }
-    else if (r.outbox) { leave(r.outbox, form.to, () => { keep[key] = { ...form, label: m.label }; }); await loadDesk(); }
+    else if (r.outbox) { leave(r.outbox, form.to, () => { keep[key] = { ...form, label: m.label }; shownAgain(key); }); await loadDesk(); }
     else tell(r.sample ? SAMPLE : `Sent to ${form.to}.${r.logged === false ? " It couldn't be noted on the list, so the date won't show here later." : ""}`);
   };
+  // One at a time for each letter, also when he leaves it and comes back while
+  // it's still going out.
+  const fly = async (key, fn) => {
+    if (sending.has(key)) return;
+    sending.add(key); setFlying([...sending]);
+    try { await fn(); } finally { sending.delete(key); setFlying([...sending]); }
+  };
+  const sendLetter = (m, form) => fly(`${m.kind}:${m.refId}`, async () => {
+    await sent(m, form, await call("/api/office/email", { kind: m.kind, ref: m.refId, to: form.to, subject: form.subject, text: form.text }));
+  });
   const sendAll = async (list) => {
     if (batch?.busy) return;
     // The letters as they are now, so nothing typed later goes out by itself.
@@ -280,12 +290,12 @@ export default function Office({ me }) {
     }
     setBatch({ done: true, sent: out.length });
   };
-  const reply = async (m, { text, all, checked }) => {
+  const reply = (m, { text, all, checked }) => fly(`mail:${m.id}`, async () => {
     const r = await call("/api/office/mail", { do: "send", id: m.id, text, all, checked });
     delete keep[`mail:${m.id}`];
     if (r.outbox) leave(r.outbox, m.from_name || m.from_email); else tell(SAMPLE);
     await loadDesk();
-  };
+  });
   const act = async (what, m) => {
     await desked({ do: what, id: m.id });
     if (what === "handled") tell(m.partial ? "Marked as handled." : `Marked as no reply needed. Nothing was sent to ${m.from_name || m.from_email}.`, () => putBack({ key: `mail:${m.id}` }));
@@ -308,28 +318,46 @@ export default function Office({ me }) {
     { k: "messages", n: feed?.chats.filter((c) => c.waiting).length },
     { k: "renewals" }, { k: "repairs" }, { k: "contractors" }, { k: "loose" }, { k: "owners" },
   ];
-  const from = connected.find((b) => b.state === "on" && b.address === me.email.toLowerCase())?.address || connected.find((b) => b.state === "on" && b.business === "Stephen Fleming Realty")?.address;
-  const write = (m) => setMail({ ...m, from: sample ? null : from });
-  const shared = { log: history, onWrite: write, onDone: offList, first, focus, pick };
+  const mine = connected.find((b) => b.state === "on" && b.address === me.email.toLowerCase())?.address || connected.find((b) => b.state === "on" && b.business === "Stephen Fleming Realty")?.address;
+  const from = sample ? null : mine;
+  const write = (m) => setMail({ ...m, from });
+  const office = { wide, places, me, desk, keep, flying, again, from, go, write, tell, sendLetter };
+  const shared = { log: history, onDone: offList, first, focus, pick };
+  const letterFor = (kind) => (r) => { const m = letters[kind](r); return m && { ...m, from }; };
   const searching = find.trim().length > 1;
   const bills = first === "bills";
   const signedOut = Object.values(problems).some((p) => p?.signedOut);
   const pending = renewals?.data?.pending;
-  const waiting = (what, k = "main", part = main) => <p className="of-empty of-panel" role="status">{problems[k]?.message || part?.problem || `Reading ${what}. The first time can take up to a minute.`}</p>;
+  const waiting = (title, what, k = "main", part = main) => {
+    const wrong = problems[k]?.message || part?.problem;
+    if (section === "setup") return <div className="of-page"><div className="of-pagehead"><h2>{title}</h2></div><p className={`of-empty of-card${wrong ? "" : " busy"}`} role="status">{wrong || `Reading ${what}. The first time can take up to a minute.`}</p></div>;
+    return (
+      <Panes place={{}} blank="" busy={!wrong} list={<>
+        <ListHead icon={section} title={title} />
+        <p className={`of-empty${wrong ? "" : " busy"}`} role="status">{wrong || `Reading ${what}. The first time can take up to a minute.`}</p>
+        {!wrong && <Ghost />}
+      </>} />
+    );
+  };
   const status = [
     main?.at && `Buildium was checked at ${clock(main.at)}.`,
     desk && (connected.length ? `Email was checked at ${sample ? clock(new Date().toISOString()) : clock(connected.map((b) => b.seen).sort().at(-1))}.` : "Email isn't connected yet."),
   ].filter(Boolean).join(" ");
 
+  const finishing = (r, taken = (fn) => fn) => <FinishRepair key={r.id} row={r} onFinish={taken(finish)} />;
+  const setup = <EmailSetup desk={desk} keep={keep} onChange={loadDesk} />;
+  const account = <section className="of-card"><h3 className="of-h3">Your account</h3><p className="of-intro">Signed in as {me.email}.</p><div className="row"><button className="of-btn" onClick={async () => { await signOut(); for (const k of Object.keys(keep)) delete keep[k]; window.location.href = "/office/sign-in"; }}>Sign out</button></div></section>;
+
   return (
-    <div className="of">
+    <Shared.Provider value={office}>
+    <div className={`of${wide ? " wide" : ""}`}>
       <header className="of-top"><div>
-        <img src="/logo.png" alt="" />
+        <span className="of-logo" aria-hidden="true" />
         <h1>Office dashboard</h1>
-        <input type="search" className="find" placeholder="Search a name, address or repair" aria-label="Search everything" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setFind(""); }} />
+        <div className="seek"><Icon name="search" size={19} /><input type="search" className="find" placeholder="Search a name, address or repair" aria-label="Search everything" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setFind(""); }} /></div>
         <div className="tools">
-          <button disabled={busy} onClick={() => { loadDesk(); loadFeed(); check(["main", "renewals"]); }}>{busy ? "Checking" : "Refresh"}</button>
-          <button aria-current={section === "setup" && !searching ? "page" : undefined} onClick={() => go("setup")}>Settings</button>
+          <button className={busy ? "busy" : undefined} disabled={busy} onClick={() => { loadDesk(); loadFeed(); check(["main", "renewals"]); }}><Icon name="refresh" size={19} />{busy ? "Checking" : "Refresh"}</button>
+          <button aria-current={section === "setup" && !searching ? "page" : undefined} onClick={() => go("setup")}><Icon name="setup" size={19} />Settings</button>
         </div>
       </div></header>
 
@@ -337,7 +365,7 @@ export default function Office({ me }) {
         {nav.map((s) => (
           <li key={s.k}><a href={`#${s.k}`} data-s={s.k} aria-current={section === s.k && !searching ? "page" : undefined}
             onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); go(s.k); }}>
-            {NAMES[s.k]}{s.n > 0 && <span className="n">{s.n}</span>}
+            <Icon name={s.k} size={19} />{NAMES[s.k]}{s.n > 0 && <span className="n">{s.n}</span>}
           </a></li>
         ))}
       </ul></nav>
@@ -349,151 +377,90 @@ export default function Office({ me }) {
         {searching && <Search {...{ find, desk, feed, leases, data, repairs, go }} onClear={() => setFind("")} />}
 
         {/* Left in place behind a search, so nothing half-typed is lost. */}
-        <div key={`${section}${view.turn}`} hidden={searching}>
-          {section === "today" && <>
-            <Day day={day} status={status} go={go} onDone={checkOff} onLater={later} onDismiss={(x) => attempt(() => desked({ do: "dismiss", id: x.failed }))} onUndo={putBack} onAdd={addTask} onMore={(k) => setMore((m) => ({ ...m, [k]: (m[k] || 0) + 5 }))}
-              onWrite={(x) => { const m = letters[x.write](x.r); if (m) write(m); else go(...x.open); }}
-              loading={problems.main && !main ? problems.main.message : !data ? (main?.problem || "Reading Buildium. The first time can take up to a minute.") : !leases ? "Still reading the lease renewals." : ""} />
-            {desk && !connected.length && <div className="of-say"><span>Your Gmail accounts aren&apos;t connected yet, so new email doesn&apos;t show up here.</span><button className="of-link" onClick={() => go("setup")}>Connect them</button></div>}
-          </>}
+        <div key={`${section}${view.turn}`} className="of-section" hidden={searching}>
+          {section === "today" && <Day day={day} status={status} onDone={checkOff} onLater={later} onDismiss={(x) => attempt(() => desked({ do: "dismiss", id: x.failed }))} onUndo={putBack} onAdd={addTask} onMore={(k) => setMore((m) => ({ ...m, [k]: (m[k] || 0) + 5 }))}
+            onWrite={(x) => { const m = letters[x.write](x.r); if (m) write(m); else go(...x.open); }}
+            opened={{ data, leases, repairs, feed, letters, mailed: history.mailed, finishing, onSend: reply, onAct: act, onFeed: () => { loadFeed(); tell("Your answer was sent."); } }}
+            loading={problems.main && !main ? problems.main.message : !data ? (main?.problem || "Reading Buildium. The first time can take up to a minute.") : !leases ? "Still reading the lease renewals." : ""}
+            notice={desk && !connected.length && <div className="of-say"><span>Your Gmail accounts aren&apos;t connected yet, so new email doesn&apos;t show up here.</span><button className="of-link" onClick={() => go("setup")}>Connect them</button></div>} />}
 
-          {section === "email" && (!desk ? <><h2>Email</h2>{waiting("your email", "mail", null)}</>
-            : !connected.length && !desk.mail.length ? <><h2>Email</h2><EmailSetup desk={desk} keep={keep} onChange={loadDesk} /></>
-              : <Email {...{ desk, focus, first, go, move, pick, keep }} onSend={reply} onAct={act} />)}
+          {section === "email" && (!desk ? waiting("Email", "your email", "mail", null)
+            : !connected.length && !desk.mail.length ? <div className="of-page"><div className="of-pagehead"><h2>Email</h2></div>{setup}</div>
+              : <Email {...{ focus, first, move, pick }} onSend={reply} onAct={act} />)}
 
-          {section === "setup" && <div className="of-setup">
-            <h2>Settings</h2>
-            {!desk ? waiting("your settings", "mail", null) : <EmailSetup desk={desk} keep={keep} onChange={loadDesk} />}
-            {install.show && <><h3 className="of-h3">This computer</h3><div className="of-panel of-off"><p>Installing it gives the dashboard its own window and a place in the Start menu.</p><Install {...install} /></div></>}
-            <h3 className="of-h3">Your account</h3>
-            <div className="of-panel of-off"><p>Signed in as {me.email}.</p><div className="row"><button className="of-btn" onClick={async () => { await signOut(); for (const k of Object.keys(keep)) delete keep[k]; window.location.href = "/office/sign-in"; }}>Sign out</button></div></div>
-          </div>}
+          {section === "setup" && (!desk ? waiting("Settings", "your settings", "mail", null) : <div className="of-page of-setup">
+            <div className="of-pagehead"><h2>Settings</h2></div>
+            <EmailSetup desk={desk} keep={keep} onChange={loadDesk}>
+              {install.show && <section className="of-card"><h3 className="of-h3">This computer</h3><p className="of-intro">Installing it gives the dashboard its own window and a place in the Start menu.</p><Install {...install} /></section>}
+              {account}
+            </EmailSetup>
+          </div>)}
+          {section === "setup" && !desk && <div className="of-page">{account}</div>}
 
-          {section === "messages" && <><h2>Messages and alerts</h2>{!feed ? waiting("the messages", "feed", null) : <Messages feed={feed} focus={focus} keep={keep} onChange={loadFeed} />}</>}
+          {section === "messages" && (!feed ? waiting("Messages and alerts", "the messages", "feed", null) : <Messages feed={feed} focus={focus} onChange={loadFeed} />)}
 
-          {section === "renewals" && <>
-            <h2>Lease renewals</h2>
-            {!leases ? waiting("the leases", "main", renewals) : (
-              <List label="lease renewals" rows={leases} kind="renewal" filters={RENEWALS} all="See the ones that need an offer"
-                refOf={(r) => `${r.id}-${r.ends || "open"}`}
-                cols={[
-                  { h: "Tenant", v: (r) => r.who, sub: (r) => r.place },
-                  { h: "Lease ends", nw: true, v: (r) => (r.ends ? shortDate(r.ends) : "No end date"),
-                    sub: (r) => r.ends && <><Tone tone={!SOON.includes(r.group) ? "" : r.daysLeft <= 30 ? "red" : r.daysLeft <= 90 ? "amber" : ""}>{r.daysLeft < 0 ? `${plural(-r.daysLeft, "day")} ago` : until(r.daysLeft)}</Tone>{r.group === "needs" && r.offerSent && <span className="line">Offer email sent {shortDate(r.offerSent)}</span>}</> },
-                  { h: "Rent", num: true, v: (r) => (r.rent ? dollars(r.rent) : "Not set") },
-                  { h: "Where it stands", plain: true, hide: (k) => k === "needs", v: (r) => (r.group === "waiting" && r.offerSent ? `Offer sent ${shortDate(r.offerSent)}` : STANDS[r.group]?.[0]) },
-                ]}
-                details={(r) => [
-                  ["Contact", <Contact key="c" email={r.email} phone={r.phone} />],
-                  ["Where it stands", STANDS[r.group]?.[1]],
-                  r.group === "needs" && r.offerSent && ["Check this", "Buildium says no offer is out, but the office sent an email about it on the date shown."],
-                  ["If nobody signs", r.ends && (r.rollsOver ? "It goes month to month" : "It ends on that date")],
-                  ["Emails sent", r.emails.map((e) => `${shortDate(e.date)}, ${{ offer: "renewal offer", followup: "follow-up", increase: "rent increase notice" }[e.kind] || "email"}${e.by ? ` from ${e.by}` : ""}`).join("\n")],
-                  ["Past terms", r.history.map((h) => `${shortDate(h.from)} to ${h.to ? shortDate(h.to) : "no end date"}${h.rent ? ` at ${dollars(h.rent)}` : ""}`).join("\n")],
-                ]}
-                letter={letters.renewal} {...shared} />
-            )}
-            <p className="of-status soft">Offers go out from Buildium. The sent dates come from emails the office sent there.{pending ? ` Still looking up ${plural(pending, "email")}, so a few dates may be missing.` : ""}</p>
-          </>}
+          {section === "renewals" && (!leases ? waiting("Lease renewals", "the leases", "main", renewals) : (
+            <List label="lease renewals" name="renewals" back="Renewals" heads={["Tenant", "Lease ends"]} rows={leases} kind="renewal" filters={RENEWALS} all="See the ones that need an offer"
+              refOf={(r) => `${r.id}-${r.ends || "open"}`} row={renewal.row} card={renewal.card} letter={letterFor("renewal")} {...shared}
+              head={<ListHead icon="renewals" title="Lease renewals" />}
+              tail={<p className="of-status">Offers go out from Buildium. The sent dates come from emails the office sent there.{pending ? ` Still looking up ${plural(pending, "email")}, so a few dates may be missing.` : ""}</p>} />
+          ))}
 
-          {section === "repairs" && <>
-            <h2>Repairs</h2>
-            {!data ? waiting("the repairs") : <>
-              <List label="repairs" rows={repairs} kind="repair" all="See all open repairs"
-                filters={[
-                  { k: "all", label: "All open", test: () => true, empty: "No repairs are open." },
-                  { k: "high", label: "High priority", test: (r) => r.urgent, empty: "No repairs are high priority right now." },
-                  { k: "new", label: "New this week", test: (r) => r.age <= 7, empty: "Nothing new was reported this week." },
-                  { k: "old", label: "No update in 2 weeks", test: (r) => r.idle > 14, empty: "Every open repair was updated in the last two weeks.", note: "A lot of these may already be fixed. You can email the resident to ask, then mark it finished." },
-                  { k: "nobody", label: "Nobody assigned", test: (r) => !r.assigned, empty: "Somebody is assigned to every open repair.", note: "No one in the office is assigned to these in Buildium." },
-                ]}
-                cols={[
-                  { h: "Home", v: (r) => r.place || "No address", sub: (r) => r.who },
-                  { h: "Request", plain: true, v: (r) => r.title, tag: (r) => r.urgent && "High priority" },
-                  { h: "Last update", nw: true, v: (r) => <Tone tone={r.idle > 45 ? "red" : r.idle > 14 ? "amber" : ""}>{ago(r.idle)}</Tone> },
-                  { h: "Contractor", v: (r) => r.contractor || "None" },
-                ]}
-                details={(r) => [
-                  ["Reported", shortDate(r.opened)],
-                  ["What they wrote", r.detail || "No description"],
-                  ["Reported by", r.fromOwner ? `${r.who || "An owner"} (owner)` : r.who],
-                  !r.fromOwner && ["Contact", <Contact key="c" email={r.email} phone={r.phone} />],
-                  ["Status", r.status],
-                  ["Office", r.assigned ? "Someone is assigned" : "Nobody is assigned"],
-                ]}
-                letter={letters.repair} extra={(r) => <FinishRepair row={r} onFinish={finish} />} {...shared} />
-              <details className="of-about"><summary>What Buildium&apos;s own page says</summary>
+          {section === "repairs" && (!data ? waiting("Repairs", "the repairs") : (
+            <List label="repairs" name="repairs" back="Repairs" heads={["Home", "Last update"]} rows={repairs} kind="repair" all="See all open repairs"
+              filters={[
+                { k: "all", label: "All open", test: () => true, empty: "No repairs are open." },
+                { k: "high", label: "High priority", test: (r) => r.urgent, empty: "No repairs are high priority right now." },
+                { k: "new", label: "New this week", test: (r) => r.age <= 7, empty: "Nothing new was reported this week." },
+                { k: "old", label: "No update in 2 weeks", test: (r) => r.idle > 14, empty: "Every open repair was updated in the last two weeks.", note: "A lot of these may already be fixed. You can email the resident to ask, then mark it finished." },
+                { k: "nobody", label: "Nobody assigned", test: (r) => !r.assigned, empty: "Somebody is assigned to every open repair.", note: "No one in the office is assigned to these in Buildium." },
+              ]}
+              row={repair.row} card={repair.card} letter={letterFor("repair")} extra={finishing} {...shared}
+              head={<ListHead icon="repairs" title="Repairs" />}
+              tail={<details className="of-about"><summary>What Buildium&apos;s own page says</summary>
                 <p>On Buildium&apos;s All tasks page, with to-dos counted too, there are {data.statuses.New.toLocaleString()} new, {data.statuses.InProgress.toLocaleString()} in progress, {data.statuses.Deferred.toLocaleString()} deferred, {data.statuses.Completed.toLocaleString()} completed and {data.statuses.Closed.toLocaleString()} closed. This list only has the open requests from residents and owners.</p>
-              </details>
-            </>}
-          </>}
+              </details>} />
+          ))}
 
-          {section === "contractors" && <>
-            <h2>W-9s and insurance</h2>
-            {data && <p className="of-intro soft">Contractors paid $2,000 or more in {data.taxYear} who are missing a W-9 or insurance.</p>}
-            {!data ? waiting("the contractors") : <>
-              <List label="contractors" rows={data.contractors} kind="contractor" refOf={(v) => `${v.id}-${data.taxYear}`} all="See the ones with no W-9"
-                filters={[
-                  { k: "w9", label: "No W-9", test: (v) => v.needsW9, empty: "Every contractor has a tax number in Buildium." },
-                  { k: "insurance", label: "No current insurance", test: (v) => v.needsInsurance, empty: "Every contractor has current insurance in Buildium." },
-                ]}
-                cols={[
-                  { h: "Contractor", v: (v) => v.name, sub: (v) => v.kind },
-                  { h: `Paid in ${data.taxYear}`, num: true, v: (v) => dollars(v.paid) },
-                  { h: "W-9", v: (v) => (v.needsW9 ? <Pill tone="red">Missing</Pill> : "On file") },
-                  { h: "Insurance", nw: true, v: (v) => (!v.insuredUntil ? <Pill tone="amber">No date</Pill> : v.needsInsurance ? <Pill tone="red">Ended {shortDate(v.insuredUntil)}</Pill> : `Until ${shortDate(v.insuredUntil)}`) },
-                ]}
-                details={(v) => [["Contact", <Contact key="c" email={v.email} phone={v.phone} />]]}
-                letter={letters.contractor} doneLabel={`Not needed for ${data.taxYear}`} {...shared} />
-              <details className="of-about"><summary>About this list</summary>
+          {section === "contractors" && (!data ? waiting("W-9s and insurance", "the contractors") : (
+            <List label="contractors" name="contractors" back="W-9s" heads={["Contractor", `Paid in ${data.taxYear}`]} rows={data.contractors} kind="contractor" refOf={(v) => `${v.id}-${data.taxYear}`} all="See the ones with no W-9"
+              filters={[
+                { k: "w9", label: "No W-9", test: (v) => v.needsW9, empty: "Every contractor has a tax number in Buildium." },
+                { k: "insurance", label: "No current insurance", test: (v) => v.needsInsurance, empty: "Every contractor has current insurance in Buildium." },
+              ]}
+              row={contractor(data.taxYear).row} card={contractor(data.taxYear).card} letter={letterFor("contractor")} doneLabel={`Not needed for ${data.taxYear}`} {...shared}
+              head={<ListHead icon="contractors" title="W-9s and insurance" note={<>Contractors paid $2,000 or more in {data.taxYear} who are missing a <span className="whole">W-9</span> or insurance.</>} />}
+              tail={<details className="of-about"><summary>About this list</summary>
                 <p>These are the contractors marked for a 1099 in Buildium. Your accountant would know which of them really need one. They come off this list once the tax number and insurance date are in Buildium.</p>
-              </details>
-            </>}
-          </>}
+              </details>} />
+          ))}
 
-          {section === "loose" && <>
-            <h2>Loose ends</h2>
-            <p className="of-intro soft">Some of these are probably done and just need to be closed in Buildium.</p>
-            {!data ? waiting("the to-dos") : <>
-              <Chips items={[{ k: "todos", label: "To-dos", n: data.todos.length }, { k: "bills", label: "Unpaid bills", n: data.bills.length }]} active={bills ? "bills" : "todos"} pick={pick} />
-              {!bills ? (
-                <List key="todos" label="to-dos" rows={data.todos} empty="No to-dos are open in Buildium."
-                  cols={[
-                    { h: "To-do", v: (t) => t.title, sub: (t) => t.place },
-                    { h: "Added", nw: true, v: (t) => shortDate(t.opened) },
-                    { h: "Last update", nw: true, v: (t) => ago(t.idle) },
-                  ]}
-                  details={(t) => [["Notes", t.detail || "No notes"], ["Type", t.contact ? "Message from someone" : "To-do"]]} {...shared} />
-              ) : (
-                <List key="bills" label="unpaid bills" rows={data.bills} empty="No bills are past their due date."
-                  cols={[
-                    { h: "Vendor", v: (b) => b.vendor, sub: (b) => b.memo },
-                    { h: "Amount", num: true, v: (b) => money(b.amount) },
-                    { h: "Due", nw: true, v: (b) => shortDate(b.due), sub: (b) => ago(b.late) },
-                  ]}
-                  details={(b) => [["Bill number", b.number || "None"], ["For", b.memo || "No note"]]} {...shared} />
-              )}
-            </>}
-          </>}
+          {section === "loose" && (!data ? waiting("Loose ends", "the to-dos") : (
+            <List key={bills ? "bills" : "todos"} back="Loose ends" {...(bills
+              ? { name: "loose-bills", label: "unpaid bills", heads: ["Vendor", "Amount"], rows: data.bills, row: bill.row, card: bill.card, empty: "No bills are past their due date." }
+              : { name: "loose-todos", label: "to-dos", heads: ["To-do", "Last update"], rows: data.todos, row: todo.row, card: todo.card, empty: "No to-dos are open in Buildium." })} {...shared}
+              head={<>
+                <ListHead icon="loose" title="Loose ends" note="Some of these are probably done and just need to be closed in Buildium." />
+                <Chips items={[{ k: "todos", label: "To-dos", n: data.todos.length }, { k: "bills", label: "Unpaid bills", n: data.bills.length }]} active={bills ? "bills" : "todos"} pick={pick} />
+              </>} />
+          ))}
 
-          {section === "owners" && <>
-            <h2>Owner check-ins</h2>
-            <p className="of-intro soft">One email to every owner each quarter, in January, April, July and October. {checkin ? `This is the one for ${checkin.name}.` : ""}</p>
-            {!data || !checkin ? waiting("the owners", problems.checkin ? "checkin" : "main") : (
-              <Owners owners={data.owners} {...{ checkin, me, gmail, sample, keep, first, focus, pick }} log={history} onWrite={write} onChange={setCheckin} run={batch} onSendAll={sendAll} />
-            )}
-          </>}
+          {section === "owners" && (!data || !checkin ? waiting("Owner check-ins", "the owners", problems.checkin ? "checkin" : "main") : (
+            <Owners owners={data.owners} {...{ checkin, gmail, sample, first, focus, pick }} log={history} onChange={setCheckin} run={batch} onSendAll={sendAll}
+              head={<ListHead icon="owners" title="Owner check-ins" note={`One email to every owner each quarter, in January, April, July and October. This is the one for ${checkin.name}.`} />} />
+          ))}
         </div>
       </main>
 
       {(say || leaving.length > 0) && <div className="of-toast" role="status">
         <div>
-          {leaving.map((x) => <p key={x.id}>Going to {x.to} in about a minute. <button className="of-link" onClick={x.undo}>Undo</button></p>)}
-          {say && <p>{say.text} {say.undo && <button className="of-link" onClick={() => { setSay(null); say.undo(); }}>Undo</button>}</p>}
+          {leaving.map((x) => <p key={x.id}><Icon name="later" size={20} /><span>Going to {x.to} in about a minute.</span> <button className="undo" onClick={x.undo}>Undo</button></p>)}
+          {say && <p className={say.bad ? "bad" : undefined}><Icon name={say.bad ? "alert" : "check"} size={20} /><span>{say.text}</span> {say.undo && <button className="undo" onClick={() => { setSay(null); say.undo(); }}>Undo</button>}</p>}
         </div>
-        <button className="of-link" onClick={() => { setSay(null); setLeaving([]); }}>Close</button>
+        <button className="of-link shut" onClick={() => { setSay(null); setLeaving([]); }}>Close</button>
       </div>}
-      {mail && <Compose key={`${mail.kind}${mail.refId}`} mail={mail} me={me} keep={keep} onClose={() => setMail(null)} onSent={sent} />}
+      {mail && <Compose key={`${mail.kind}${mail.refId}`} modal mail={mail} onClose={() => setMail(null)} />}
     </div>
+    </Shared.Provider>
   );
 }

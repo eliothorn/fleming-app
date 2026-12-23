@@ -39,9 +39,7 @@ export default function SignIn({ error: first }) {
   return (
     <div className="of of-gate">
       <main>
-        <img src="/logo.png" alt="" />
-        <h1>Office dashboard</h1>
-        <p className="soft">Stephen Fleming Realty</p>
+        <div className="brand"><span className="of-logo" aria-hidden="true" /><div><h1>Office dashboard</h1><p>Stephen Fleming Realty</p></div></div>
         {error && <p className="late" role="alert">{error}</p>}
         {sent ? (
           <form onSubmit={withCode}>

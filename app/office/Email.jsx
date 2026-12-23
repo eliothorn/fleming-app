@@ -2,7 +2,7 @@
 // Email replies: what came in, the reply that's ready, and one button to send it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BLANK } from "@/lib/office/letters";
-import { Chips, Pill, call, clock, plural } from "./parts";
+import { Back, Chips, Head, ListHead, Mark, Panes, Pill, brief, call, clock, plural, useOffice, whole } from "./parts";
 
 const WAITING = ["waiting", "ready"];
 const ENDED = { sending: "Sending", sent: "Sent", answered: "Answered in Gmail", done: "Handled" };
@@ -11,144 +11,195 @@ const RANK = { urgent: 0, today: 1, normal: 2, low: 3 };
 const isWaiting = (m) => WAITING.includes(m.status);
 const isUrgent = (m) => m.urgency === "urgent" || m.category === "emergency";
 
-function Letter({ m, claude, keep, onSend, onAct }) {
+const Tags = ({ m }) => <>
+  {isWaiting(m) && isUrgent(m) && <span className="of-tag hot">Urgent</span>}
+  {isWaiting(m) && m.decide && <span className="of-tag amber">Your decision</span>}
+  {isWaiting(m) && m.category === "meeting" && <span className="of-tag">Wants to meet</span>}
+</>;
+
+// "Priya Raman, resident in Buildium" is only "Resident in Buildium" under her name.
+const whoOf = (m) => {
+  const name = `${m.from_name || ""}, `;
+  if (!m.from_name || !m.who.startsWith(name)) return m.who;
+  const rest = m.who.slice(name.length);
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+};
+
+// The email and the reply that goes with it. `inside` is a heading to use in
+// place of its own, for a task that came from an email.
+export function Letter({ m, tools, onSend, onAct, focusRef, inside }) {
+  const { desk, keep, flying, tell } = useOffice();
+  const claude = desk.claude;
   const key = `mail:${m.id}`;
   const [text, setText] = useState(keep[key] ?? m.reply ?? "");
   const [all, setAll] = useState(false);
   const [checked, setChecked] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [doing, setBusy] = useState("");
   const [error, setError] = useState("");
+  const here = useRef(false);
+  // Also when he left this email while it was going out and came back to it.
+  const busy = flying.includes(key) ? "send" : doing;
   // The next email opens by itself after one is sent, so a second press on the
   // same spot must not send that one too.
   const [settled, setSettled] = useState(false);
-  useEffect(() => { const t = setTimeout(() => setSettled(true), 1000); return () => clearTimeout(t); }, []);
+  useEffect(() => { here.current = true; const t = setTimeout(() => setSettled(true), 1000); return () => { here.current = false; clearTimeout(t); }; }, []);
   useEffect(() => { setText((t) => t || m.reply || ""); }, [m.reply]);
   const n = m.notes || {};
   const isOpen = isWaiting(m);
   const type = (value) => { setText(value); if (value === (m.reply || "")) delete keep[key]; else keep[key] = value; };
-  const run = async (what, fn) => { setBusy(what); setError(""); try { await fn(); } catch (e) { setError(e.message); } setBusy(""); };
+  const run = async (what, fn) => {
+    setBusy(what); setError("");
+    try { await fn(); } catch (e) { if (here.current) setError(e.message); else tell(`Look at the email from ${m.from_name || m.from_email} again. ${e.message}`, null, true); }
+    setBusy("");
+  };
   const blanks = text.includes(BLANK);
   useEffect(() => { setError(""); }, [m.status]);
   // The answer got lost on the way back, but the server has it and it's going out.
   const went = ["sending", "sent"].includes(m.status) && keep[key]?.trim() === m.reply?.trim();
+  const Shell = inside ? "div" : "article";
+  const writing = isOpen && !m.partial;
+  const bare = !writing && !m.reply && !keep[key]?.trim(); // nothing to put beside the email
+  const facts = n.facts?.length > 0 && m.reply && <details className="of-earlier"><summary>Where the reply got its facts</summary><ul>{n.facts.map((f) => <li key={f}>{f}</li>)}</ul></details>;
   return (
-    <div className="of-panel of-letter">
-      <div>
-        <dl className="of-facts">
-          <dt>From</dt><dd>{m.from_name ? `${m.from_name}, ` : ""}<a href={`mailto:${m.from_email}`}>{m.from_email}</a></dd>
-          {m.who && <><dt>Who they are</dt><dd>{m.who}{n.web?.length ? <span className="soft"> (from {n.web.map((w, i) => <span key={w.url}>{i ? ", " : ""}<a href={w.url} target="_blank" rel="noreferrer">{w.name}</a></span>)}, so make sure it's the same person)</span> : ""}</dd></>}
-          {m.differs && <><dt>Replies go to</dt><dd className="late"><b>{m.to}</b></dd></>}
-          <dt>To</dt><dd>{m.mailbox}{m.others.length ? ` and ${m.others.join(", ")}` : ""}</dd>
-          <dt>Received</dt><dd>{clock(m.received_at)}</dd>
-          {m.summary && <><dt>Subject</dt><dd>{m.subject}</dd></>}
-          {m.attachments.length > 0 && <><dt>Attached</dt><dd>{m.attachments.join(", ")}</dd></>}
-        </dl>
-        <div className="of-body-text">{m.partial ? "This email couldn't be copied here. Open it in Gmail to read and answer it." : m.body}</div>
-        {m.earlier.length > 0 && <details className="of-earlier"><summary>{plural(m.earlier.length, "earlier email")}</summary>{m.earlier.map((e, i) => <div key={i}><b>{e.from}</b> <span className="soft">{e.date}</span><div className="of-body-text">{e.body}</div></div>)}</details>}
+    <Shell className={`${inside ? "of-inner" : "of-item"}${writing ? "" : " short"}`} data-s="email">
+      {!inside && <Head mark={{ name: m.from_name || m.from_email }} title={m.summary || m.subject} tools={tools} focusRef={focusRef} when={clock(m.received_at)}
+        sub={<>{m.from_name ? `${m.from_name}, ` : ""}<a href={`mailto:${m.from_email}`}>{m.from_email}</a></>} tag={isWaiting(m) ? <Tags m={m} /> : <span className="of-tag">{ENDED[m.status]}</span>} />}
+      <div className={`of-letter${bare ? " bare" : ""}`}>
+        <div className="came">
+          {inside && <h3 className="of-h3">{inside}</h3>}
+          <dl className="of-facts">
+            {inside && <Fact k="From">{m.from_name ? `${m.from_name}, ` : ""}<a href={`mailto:${m.from_email}`}>{m.from_email}</a></Fact>}
+            {m.summary && <Fact k="Subject"><b>{m.subject}</b></Fact>}
+            {m.who && <Fact k="Who they are">{whoOf(m)}{n.web?.length ? <span className="soft"> (from {n.web.map((w, i) => <span key={w.url}>{i ? ", " : ""}<a href={w.url} target="_blank" rel="noreferrer">{w.name}</a></span>)}, so make sure it&apos;s the same person)</span> : ""}</Fact>}
+            {m.differs && <Fact k="Replies go to"><b className="late">{m.to}</b></Fact>}
+            <Fact k="To">{m.mailbox}{m.others.length ? ` and ${m.others.join(", ")}` : ""}</Fact>
+            {inside && <Fact k="Received">{clock(m.received_at)}</Fact>}
+            {m.attachments.length > 0 && <Fact k="Attached">{m.attachments.join(", ")}</Fact>}
+          </dl>
+          <div className="of-body-text">{m.partial ? "This email couldn't be copied here. Open it in Gmail to read and answer it." : m.body}</div>
+          {m.earlier.length > 0 && <details className="of-earlier"><summary>{plural(m.earlier.length, "earlier email")}</summary>{m.earlier.map((e, i) => <div key={i}><b>{e.from}</b> <span className="soft">{e.date}</span><div className="of-body-text">{e.body}</div></div>)}</details>}
+        </div>
+        <div className="goes">
+          {m.decide && <p className="of-note late"><b>Your decision:</b> {m.decide} The reply doesn&apos;t answer it for you.</p>}
+          {(n.check || []).map((x) => <p key={x} className="of-note late">{x}</p>)}
+          {(n.more || []).map((x) => <p key={x} className="of-note">{x}</p>)}
+          {m.differs && <p className="of-note late">The reply won&apos;t go to the address it says it&apos;s from. It goes to {m.to}. Make sure that&apos;s really them.</p>}
+          {m.problem && <p className="of-note late" role="alert">{/Sent mail/.test(m.problem) ? "" : "It didn't send. "}{m.problem}</p>}
+          {isOpen && m.partial ? <div className="row">
+            {m.link && <a className="of-btn main" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
+            <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("handled", () => onAct("handled", m))}>Handled</button>
+          </div> : isOpen ? <>
+            {!m.reply && <p className="of-note">{m.started ? "There's already a draft for this one in Gmail, so nothing was written here." : m.stuck ? "This one couldn't be written for you, so you'll need to write it." : claude.problem || Date.parse(m.received_at) < Date.now() - WRITTEN_FOR ? "No reply is being written for this one right now. You can write your own here." : claude.ready ? "The reply is being written. You can also write your own." : "Replies start being written once the Claude key is added. You can write your own here."}</p>}
+            <div className="of-answer">
+              <div className="over">
+              <label className="of-reply"><span>Your reply</span><textarea value={text} onChange={(e) => type(e.target.value)} rows={Math.min(22, Math.max(8, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0)))} /></label>
+              {facts}
+              </div>
+              <div className="foot" ref={whole}>
+              {m.others.length > 0 && <label className="of-tick"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Send to everyone on the email</label>}
+              {m.check_first && <label className="of-tick"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> I&apos;ve checked the reply and who it&apos;s going to</label>}
+                {error && <p className="late" role="alert">{error}</p>}
+                <div className="row">
+                  <button className={`of-btn main${settled || !text.trim() || blanks || (m.check_first && !checked) ? "" : " hold"}`} disabled={Boolean(busy) || !settled || !text.trim() || blanks || (m.check_first && !checked)} onClick={() => run("send", () => onSend(m, { text, all, checked }))}>{busy === "send" ? "Sending" : "Send reply"}</button>
+                  <button className={`of-btn${settled ? "" : " hold"}`} disabled={Boolean(busy) || !settled} onClick={() => run("handled", () => onAct("handled", m))}>No reply needed</button>
+                  {blanks && <p className="late">Fill in each {BLANK} before sending.</p>}
+                  {m.link && <a className="of-link" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
+                </div>
+              </div>
+            </div>
+          </> : <>
+            {keep[key]?.trim() && !went && <><p className="of-note late">What you typed here wasn&apos;t sent. If a newer email came in from them, answer that one.</p><div className="of-body-text sunk">{keep[key]}</div></>}
+            {m.reply && <><p className="of-label">{m.status === "sent" ? "What you sent" : m.status === "sending" ? "On its way out" : "The reply that was written"}</p><div className="of-body-text sunk">{m.reply}</div></>}
+            <div className="row">
+              {["done", "answered"].includes(m.status) && <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("reopen", () => onAct("reopen", m))}>Put it back to answer</button>}
+              {m.link && <a className="of-link" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
+            </div>
+            {error && <p className="late" role="alert">{error}</p>}
+          </>}
+          {!writing && facts}
+        </div>
       </div>
-      <div>
-        {m.decide && <p className="of-note late"><b>Your decision:</b> {m.decide} The reply doesn't answer it for you.</p>}
-        {(n.check || []).map((x) => <p key={x} className="of-note late">{x}</p>)}
-        {(n.more || []).map((x) => <p key={x} className="of-note">{x}</p>)}
-        {m.differs && <p className="of-note late">The reply won't go to the address it says it's from. It goes to {m.to}. Make sure that's really them.</p>}
-        {m.problem && <p className="of-note late" role="alert">{/Sent mail/.test(m.problem) ? "" : "It didn't send. "}{m.problem}</p>}
-        {isOpen && m.partial ? <div className="row">
-          {m.link && <a className="of-btn main" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
-          <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("handled", () => onAct("handled", m))}>Handled</button>
-        </div> : isOpen ? <>
-          {!m.reply && <p className="of-note">{m.started ? "There's already a draft for this one in Gmail, so nothing was written here." : m.stuck ? "This one couldn't be written for you, so you'll need to write it." : claude.problem || Date.parse(m.received_at) < Date.now() - WRITTEN_FOR ? "No reply is being written for this one right now. You can write your own here." : claude.ready ? "The reply is being written. You can also write your own." : "Replies start being written once the Claude key is added. You can write your own here."}</p>}
-          <label className="of-reply">Your reply<textarea value={text} onChange={(e) => type(e.target.value)} rows={Math.min(22, Math.max(8, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0)))} /></label>
-          {blanks && <p className="late">Fill in each {BLANK} before sending.</p>}
-          {m.others.length > 0 && <label className="of-tick"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Send to everyone on the email</label>}
-          {m.check_first && <label className="of-tick"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> I've checked the reply and who it's going to</label>}
-          {error && <p className="late" role="alert">{error}</p>}
-          <div className="row">
-            <button className="of-btn main" disabled={Boolean(busy) || !settled || !text.trim() || blanks || (m.check_first && !checked)} onClick={() => run("send", () => onSend(m, { text, all, checked }))}>{busy === "send" ? "Sending" : "Send reply"}</button>
-            <button className="of-btn" disabled={Boolean(busy) || !settled} onClick={() => run("handled", () => onAct("handled", m))}>No reply needed</button>
-            {m.link && <a className="of-link" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
-          </div>
-        </> : <>
-          {keep[key]?.trim() && !went && <><p className="of-note late">What you typed here wasn't sent. If a newer email came in from them, answer that one.</p><div className="of-body-text">{keep[key]}</div></>}
-          {m.reply && <><p className="soft">{m.status === "sent" ? "What you sent" : m.status === "sending" ? "On its way out" : "The reply that was written"}</p><div className="of-body-text">{m.reply}</div></>}
-          <div className="row">
-            {["done", "answered"].includes(m.status) && <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("reopen", () => onAct("reopen", m))}>Put it back to answer</button>}
-            {m.link && <a className="of-link" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
-          </div>
-          {error && <p className="late" role="alert">{error}</p>}
-        </>}
-        {n.facts?.length > 0 && m.reply && <details className="of-earlier"><summary>Where the reply got its facts</summary><ul>{n.facts.map((f) => <li key={f}>{f}</li>)}</ul></details>}
-      </div>
-    </div>
+    </Shell>
   );
 }
+const Fact = ({ k, children }) => <div><dt>{k}</dt><dd>{children}</dd></div>;
 
-// One email, in place of the list. Once it's dealt with the next one opens.
-function OpenEmail({ m, queue, others, first, go, move, onSend, onAct, ...rest }) {
-  const title = useRef(null);
-  useEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
-  const at = others.findIndex((x) => x.id === m.id);
-  const then = async (fn) => {
-    const place = queue.findIndex((x) => x.id === m.id);
-    const left = queue.filter((x) => x.id !== m.id);
-    const next = left[place] || left[0];
-    const here = window.location.hash;
-    await fn();
-    if (place >= 0 && window.location.hash === here) move("email", null, next?.id);
-  };
-  const step = (by) => move("email", first, others[at + by].id);
-  return (
-    <>
-      <div className="of-step">
-        <button className="of-btn" onClick={() => go("email", first)}>Back to Email</button>
-        {at >= 0 && others.length > 1 && <span className="turn">
-          <span>{at + 1} of {others.length}</span>
-          <button className="of-btn" disabled={at === 0} onClick={() => step(-1)}>Previous</button>
-          <button className="of-btn" disabled={at === others.length - 1} onClick={() => step(1)}>Next</button>
-        </span>}
-      </div>
-      <h2 className="of-subject" ref={title} tabIndex={-1}>{m.summary || m.subject}{isWaiting(m) && isUrgent(m) && <span className="of-tag hot">Urgent</span>}</h2>
-      <Letter m={m} onSend={(...a) => then(() => onSend(...a))} onAct={(what, x) => (what === "handled" ? then(() => onAct(what, x)) : onAct(what, x))} {...rest} />
-    </>
-  );
-}
-
-export function Email({ desk, focus, first, go, move, pick, keep, onSend, onAct }) {
+export function Email({ focus, first, pick, move, onSend, onAct }) {
+  const { wide, places, desk, keep, again, go } = useOffice();
+  const place = (places.email ||= {});
   const sorted = useMemo(() => [...desk.mail].sort((a, b) => (isWaiting(a) && isWaiting(b) ? (RANK[a.urgency] ?? 2) - (RANK[b.urgency] ?? 2) : 0) || b.received_at.localeCompare(a.received_at)), [desk.mail]);
   const queue = sorted.filter(isWaiting);
   const handled = sorted.filter((m) => !isWaiting(m));
   const filter = first === "handled" ? "handled" : "open";
   const shown = filter === "handled" ? handled : queue;
   const accounts = new Set(desk.boxes.map((b) => b.address)).size;
-  const m = focus && desk.mail.find((x) => x.id === focus);
-  if (m) return <OpenEmail key={m.id} {...{ m, queue, first, go, move, keep, onSend, onAct }} others={shown} claude={desk.claude} />;
+  const [held, setHeld] = useState(place.pick || null);
+  const heading = useRef(null);
+  const chosen = focus && desk.mail.find((x) => x.id === focus);
+  // With nothing chosen the first one is open. It stays open when newer email
+  // comes in above it, and while there's something typed in it.
+  const kept = desk.mail.find((x) => x.id === held && (shown.includes(x) || (filter === "open" && keep[`mail:${x.id}`]?.trim())));
+  const m = chosen || (wide ? kept || shown[0] : null);
+  useEffect(() => { if (wide && m) { place.pick = m.id; if (held !== m.id) setHeld(m.id); } });
+  // One that opened by itself, or in place of the list, puts the keyboard on its heading.
+  const user = useRef(false);
+  useEffect(() => {
+    if (chosen && !user.current && (!wide || document.activeElement === document.body)) heading.current?.focus({ preventScroll: true });
+    user.current = false;
+  }, [chosen?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once it's dealt with the next one opens.
+  const then = async (fn) => {
+    const place = queue.findIndex((x) => x.id === m.id);
+    const left = queue.filter((x) => x.id !== m.id);
+    const next = left[place] || left[0];
+    const here = window.location.hash;
+    await fn();
+    if (place >= 0 && window.location.hash === here) { setHeld(null); move("email", null, next?.id); }
+  };
+  const show = (id) => { if (wide) { user.current = true; move("email", filter === "handled" ? "handled" : null, id); } else go("email", filter === "handled" ? "handled" : null, id); };
+  const at = m ? shown.findIndex((x) => x.id === m.id) : -1;
+  const step = (by) => move("email", first, shown[at + by].id);
 
   return (
-    <>
-      <h2>Email</h2>
-      <Chips items={[{ k: "open", label: "To answer", n: queue.length }, { k: "handled", label: "Handled" }]} active={filter} pick={pick} />
-      {!shown.length && <div className="of-empty of-panel"><p>{filter === "open" ? "No email is waiting for an answer." : "Nothing yet."}</p>{filter === "open" && <button className="of-btn" onClick={() => go("today")}>Back to To-do</button>}</div>}
-      {shown.length > 0 && <ul className="of-panel of-mails">
-        {shown.map((m) => (
-          <li key={m.id} id={`mail-${m.id}`}>
-            <button className="of-mailrow" onClick={() => go("email", filter === "handled" ? "handled" : null, m.id)}>
-              <span className="from"><b>{m.from_name || m.from_email}</b><span className="soft">{clock(m.received_at)}</span></span>
-              <span className="about">
-                {m.summary || m.subject}
-                <span className="of-tags">
-                  {isWaiting(m) && isUrgent(m) && <span className="of-tag hot">Urgent</span>}
-                  {isWaiting(m) && m.decide && <span className="of-tag amber">Your decision</span>}
-                  {isWaiting(m) && m.category === "meeting" && <span className="of-tag">Wants to meet</span>}
-                  {accounts > 1 && <span className="soft">{m.mailbox}</span>}
-                </span>
-                {isWaiting(m) && keep[`mail:${m.id}`] != null && <span className="mine">{m.reply ? "You changed this reply. It hasn't been sent." : "You started a reply. It hasn't been sent."}</span>}
-              </span>
-              <span className="state">{m.problem ? <Pill tone="red">Didn't send</Pill> : m.status === "waiting" ? <Pill tone="amber">No reply yet</Pill> : ENDED[m.status]}</span>
-            </button>
-          </li>
-        ))}
-      </ul>}
-      <p className="of-status soft">New email is checked every 5 minutes. Handled email leaves this page after a month and stays in Gmail.</p>
-    </>
+    <Panes place={place} icon="email" open={Boolean(chosen)} back={<Back to="Email" onClick={() => go("email", first, null, true)}>
+        {at >= 0 && shown.length > 1 && <span className="turn">
+          <span>{at + 1} of {shown.length}</span>
+          <button className="of-btn" disabled={at === 0} onClick={() => step(-1)}>Previous</button>
+          <button className="of-btn" disabled={at === shown.length - 1} onClick={() => step(1)}>Next</button>
+        </span>}
+      </Back>}
+      list={<>
+        <ListHead icon="email" title="Email" />
+        <Chips items={[{ k: "open", label: "To answer", n: queue.length }, { k: "handled", label: "Handled" }]} active={filter} pick={pick} />
+        {!shown.length && <div className="of-empty"><p>{filter === "open" ? "No email is waiting for an answer." : "Nothing yet."}</p>{filter === "open" && <button className="of-btn" onClick={() => go("today")}>Back to To-do</button>}</div>}
+        {shown.length > 0 && <ul className="of-panel of-mails">
+          {shown.map((x) => {
+            const on = wide && m?.id === x.id;
+            return (
+              <li key={x.id} id={`mail-${x.id}`} data-row={x.id} className={on ? "on" : undefined}>
+                <button className="of-mailrow" data-pick="" aria-current={on || undefined} onClick={() => show(x.id)}>
+                  <Mark name={x.from_name || x.from_email} />
+                  <span className="mid">
+                    <span className="from"><b>{x.from_name || x.from_email}</b></span>
+                    <span className="about">{x.summary || x.subject}</span>
+                    {accounts > 1 && <span className="acct">{x.mailbox}</span>}
+                    {isWaiting(x) && keep[`mail:${x.id}`] != null && <span className="mine">{x.reply ? "You changed this reply. It hasn't been sent." : "You started a reply. It hasn't been sent."}</span>}
+                  </span>
+                  <span className="edge">
+                    <span>{brief(x.received_at)}</span>
+                    <Tags m={x} />
+                    {x.problem ? <Pill tone="red">Didn&apos;t send</Pill> : x.status === "waiting" ? <Pill tone="amber">No reply yet</Pill> : ENDED[x.status] && <span className="soft">{ENDED[x.status]}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>}
+        <p className="of-status">New email is checked every 5 minutes. Handled email leaves this page after a month and stays in Gmail.</p>
+      </>}>
+      {m && <Letter key={`${m.id}${again[`mail:${m.id}`] || 0}`} m={m} focusRef={heading} onSend={(...a) => then(() => onSend(...a))} onAct={(what, x) => (what === "handled" ? then(() => onAct(what, x)) : onAct(what, x))} />}
+    </Panes>
   );
 }
 
@@ -157,7 +208,7 @@ const STATE = {
   quiet: (b) => `Stopped. It hasn't checked in since ${clock(b.seen)}. Copy the script again to reconnect it`,
   off: () => "Not connected yet",
 };
-const BADGE = { on: ["", "On"], quiet: ["red", "Stopped"], off: ["amber", "Not set up"] };
+const BADGE = { on: ["green", "On"], quiet: ["red", "Stopped"], off: ["amber", "Not set up"] };
 
 function Account({ box, onChange }) {
   const [script, setScript] = useState("");
@@ -207,13 +258,12 @@ function Question({ q, keep, onSaved }) {
   return (
     <div className="of-q">
       <label>{q.question}<textarea rows={2} maxLength={800} value={text} onChange={(e) => { setText(e.target.value); keep[key] = e.target.value; setState(""); }} /></label>
-      <button className="of-btn" disabled={text.trim() === q.answer.trim() || state === "Saving"} onClick={save}>Save</button>
-      <span className="soft" role="status">{state}</span>
+      <div className="row"><button className="of-btn" disabled={text.trim() === q.answer.trim() || state === "Saving"} onClick={save}>Save</button><span className="soft" role="status">{state}</span></div>
     </div>
   );
 }
 
-export function EmailSetup({ desk, keep, onChange }) {
+export function EmailSetup({ desk, keep, onChange, children }) {
   const [address, setAddress] = useState("");
   const [business, setBusiness] = useState("Stephen Fleming Realty");
   const [calendar, setCalendar] = useState(false);
@@ -224,27 +274,34 @@ export function EmailSetup({ desk, keep, onChange }) {
     try { await call("/api/office/mail", { do: "connect", address, business, calendar }); setAddress(""); onChange(); } catch (x) { setError(x.message); }
   };
   return (
-    <>
-      <h3 className="of-h3">Gmail accounts</h3>
-      <p className="of-intro soft">Each account gets a small script that runs inside your own Google account. Every 5 minutes it sends new email to this dashboard, where Claude reads it and writes a reply, and it saves the reply as a draft in Gmail too. Nothing is sent to anyone until you press Send.</p>
-      <div className="of-panel">
-        {desk.boxes.map((b) => <Account key={b.address} box={b} onChange={onChange} />)}
-        <details className="of-off">
-          <summary>Add another account</summary>
-          <form className="of-add" onSubmit={add}>
-            <label className="grow">Email address<input type="email" required value={address} onChange={(e) => setAddress(e.target.value)} /></label>
-            <label className="grow">Business name<input required value={business} onChange={(e) => setBusiness(e.target.value)} /></label>
-            <label className="of-tick"><input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> Use this account&apos;s calendar for appointments</label>
-            <button className="of-btn">Add</button>
-          </form>
-          {error && <p className="late" role="alert">{error}</p>}
-        </details>
+    <div className="of-two">
+      <div>
+        <section className="of-card">
+          <h3 className="of-h3">Gmail accounts</h3>
+          <p className="of-intro">Each account gets a small script that runs inside your own Google account. Every 5 minutes it sends new email to this dashboard, where Claude reads it and writes a reply, and it saves the reply as a draft in Gmail too. Nothing is sent to anyone until you press Send.</p>
+          {desk.boxes.map((b) => <Account key={b.address} box={b} onChange={onChange} />)}
+          <details className="of-off">
+            <summary>Add another account</summary>
+            <form className="of-add" onSubmit={add}>
+              <label className="grow">Email address<input type="email" required value={address} onChange={(e) => setAddress(e.target.value)} /></label>
+              <label className="grow">Business name<input required value={business} onChange={(e) => setBusiness(e.target.value)} /></label>
+              <label className="of-tick"><input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> Use this account&apos;s calendar for appointments</label>
+              <button className="of-btn">Add</button>
+            </form>
+            {error && <p className="late" role="alert">{error}</p>}
+          </details>
+        </section>
+        <section className="of-card">
+          <h3 className="of-h3">Claude</h3>
+          <p className="of-intro">{desk.claude.problem ? <span className="late">{desk.claude.problem}</span> : desk.claude.ready ? `Working. It writes up to ${desk.limit} replies a day.` : "Not connected yet. It needs an API key from platform.claude.com, which is billed separately from the $20 Claude plan. Until then, new email still shows up here without a reply."}</p>
+        </section>
+        {children}
       </div>
-      <h3 className="of-h3">How the office does things</h3>
-      <p className="of-intro soft">{left ? `${plural(left, "question")} left. Until one is answered, a reply that needs it says you'll check and get back to them.` : "Replies use these answers. Change one any time."}</p>
-      <div className="of-panel of-off">{desk.questions.map((q) => <Question key={q.topic} q={q} keep={keep} onSaved={onChange} />)}</div>
-      <h3 className="of-h3">Claude</h3>
-      <p className="of-panel of-off">{desk.claude.problem ? <span className="late">{desk.claude.problem}</span> : desk.claude.ready ? `Working. It writes up to ${desk.limit} replies a day.` : "Not connected yet. It needs an API key from platform.claude.com, which is billed separately from the $20 Claude plan. Until then, new email still shows up here without a reply."}</p>
-    </>
+      <section className="of-card">
+        <h3 className="of-h3">How the office does things</h3>
+        <p className="of-intro">{left ? `${plural(left, "question")} left. Until one is answered, a reply that needs it says you'll check and get back to them.` : "Replies use these answers. Change one any time."}</p>
+        <div>{desk.questions.map((q) => <Question key={q.topic} q={q} keep={keep} onSaved={onChange} />)}</div>
+      </section>
+    </div>
   );
 }

@@ -1,46 +1,91 @@
 "use client";
-// The to-do list. What goes on it is decided in lib/office/day.js.
-import { useEffect, useState } from "react";
+// The to-do list, with the picked line opened beside it. What goes on the list
+// is decided in lib/office/day.js.
+import { useEffect, useRef, useState } from "react";
 import { addDays, eastern } from "@/lib/office/times";
+import { Letter } from "./Email";
+import Icon from "./icons";
+import { Alert, Thread } from "./Messages";
+import { Ghost, Head, Mark, Panes, Pic, Record, backToRow, brief, dollars, shorter, steady, useOffice } from "./parts";
+import { bill, contractor, renewal, repair, todo } from "./records";
 
 const nextMonday = (today) => { let d = addDays(today, 1); while (new Date(`${d}T12:00:00Z`).getUTCDay() !== 1) d = addDays(d, 1); return d; };
 
-// "Do these first" mixes everything, so each line has its section's color on the edge.
-const COLOR = { mail: "email", task: "tasks", chat: "messages", alert: "messages", renewal: "renewals", repair: "repairs" };
+const keyOf = (x) => x.key || x.title;
+const kindOf = (x) => String(x.key || "").split(":")[0];
+const idOf = (x) => String(x.key || "").slice(String(x.key || "").indexOf(":") + 1);
+// Each line's section, which gives it its color and its picture.
+const SECTION = { mail: "email", task: "tasks", chat: "messages", alert: "messages", renewal: "renewals", repair: "repairs", contractor: "contractors", todo: "loose", bill: "loose", owners: "owners" };
+const sectionOf = (x) => SECTION[kindOf(x)] || "first";
+const PICTURE = { first: "alert", bill: "bill" };
 // The long lists start closed. Each bar still says how many are waiting.
 const CLOSED = ["renewals", "repairs", "contractors", "loose"];
 const SEE_ALL = { renewals: "See all renewals", repairs: "See all repairs", contractors: "See the whole list", loose: "See all loose ends" };
 const REMEMBER = "fleming-office-open";
 
-function Line({ mixed, item, go, onDone, onLater, onDismiss, onWrite }) {
-  const [step, setStep] = useState("");
+// When it's from or due, at the end of the row.
+const days = (n) => (n <= 0 ? "Today" : n === 1 ? "1 day" : `${n} days`);
+const edgeOf = (x) => {
+  if (x.mail) return brief(x.mail.received_at);
+  if (x.due) return `Due ${shorter(x.due)}`;
+  if (kindOf(x) === "renewal" && x.r.ends) return `${x.r.daysLeft < 0 ? "Ended" : "Ends"} ${shorter(x.r.ends)}`;
+  if (kindOf(x) === "repair") return days(x.r.age);
+  if (kindOf(x) === "contractor") return dollars(x.r.paid);
+  if (kindOf(x) === "todo") return days(x.r.idle);
+  if (kindOf(x) === "bill") return dollars(x.r.amount);
+  return "";
+};
+// Initials where the line is about a person or a company, and a picture otherwise.
+const nameOf = (x) => ({ mail: () => x.mail.from_name || x.mail.from_email, chat: () => x.title.replace(/^Answer /, ""), renewal: () => x.r.who, contractor: () => x.r.name }[kindOf(x)]?.());
+
+const LaterChoices = ({ busy, onPick, onCancel }) => {
   const today = eastern().date;
+  return (
+    <div className="of-when">
+      <span>Bring it back</span>
+      <button className="of-btn" disabled={busy} onClick={() => onPick(addDays(today, 1))}>Tomorrow</button>
+      <button className="of-btn" disabled={busy} onClick={() => onPick(nextMonday(today))}>Monday</button>
+      <button className="of-btn" disabled={busy} onClick={() => onPick(addDays(today, 14))}>In 2 weeks</button>
+      <button className="of-later" onClick={onCancel}>Cancel</button>
+    </div>
+  );
+};
+
+function Line({ mixed, item, on, show, go, onDone, onLater, onDismiss, onWrite }) {
+  const { wide } = useOffice();
+  const [step, setStep] = useState("");
   const run = async (fn) => { setStep("busy"); if (!(await fn())) setStep(""); };
   const canMark = !item.fixed;
   const tag = mixed && /priority/.test(item.tag) ? "" : item.tag;
+  const s = sectionOf(item);
+  // Settings and the owner check-ins are whole pages, so those still go there.
+  const act = () => (["setup", "owners"].includes(item.open?.[0]) ? go(...item.open) : wide ? show(item, "act") : item.write ? onWrite(item) : go(...item.open));
+  const edge = edgeOf(item);
+  const picture = PICTURE[kindOf(item)] || PICTURE[s] || s;
+  const words = wide ? item.brief ?? item.sub : item.sub;
   return (
-    <li className={`of-line${mixed ? " mixed" : ""}`} data-s={mixed ? COLOR[String(item.key).split(":")[0]] || "first" : undefined}>
-      {canMark ? <button className="of-check" aria-label={`Check off: ${item.title}`} title="Check off" disabled={step === "busy"} onClick={() => run(() => onDone(item))}><span aria-hidden="true" /></button> : <span />}
+    <li className={`of-line${on ? " on" : ""}${step === "later" ? " asking" : ""}`} data-s={s} data-row={keyOf(item)} {...(wide ? steady : {})}>
+      {canMark ? <button className="of-check" aria-label={`Check off: ${item.title}`} title="Check off" disabled={step === "busy"} onClick={() => run(() => onDone(item))}><span aria-hidden="true"><Icon name="check" size={17} /></span></button> : <span className="of-check" />}
+      {nameOf(item) ? <Mark name={nameOf(item)} /> : <Mark icon={picture} />}
       <div className="what">
-        {item.open ? <button className="of-title" onClick={() => go(...item.open)}>{item.title}</button> : <b className="of-title">{item.title}</b>}
-        {tag && <span className={`of-tag ${/priority/.test(tag) ? "hot" : /decision/.test(tag) ? "amber" : ""}`}>{tag}</span>}
-        {item.sub && <p>{item.sub}</p>}
+        {wide || item.open ? <button className="of-title" data-pick="" aria-current={on || undefined} onClick={() => (wide ? show(item, "row") : go(...item.open))}>{item.title}</button> : <b className="of-title">{item.title}</b>}
+        {words && <p title={wide ? item.sub : undefined}>{words}</p>}
       </div>
-      <div className="do">
-        {step === "later" ? <>
-          <span className="soft">Bring it back</span>
-          <button className="of-btn" onClick={() => run(() => onLater(item, addDays(today, 1)))}>Tomorrow</button>
-          <button className="of-btn" onClick={() => run(() => onLater(item, nextMonday(today)))}>Monday</button>
-          <button className="of-btn" onClick={() => run(() => onLater(item, addDays(today, 14)))}>In 2 weeks</button>
-          <button className="of-later" onClick={() => setStep("")}>Cancel</button>
-        </> : <>
+      <div className="edge">
+        {edge && <span className={item.due && item.due < eastern().date ? "late" : undefined}>{edge}</span>}
+        {tag && <span className={`of-tag ${/priority/.test(tag) ? "hot" : /decision/.test(tag) ? "amber" : ""}`}>{tag}</span>}
+      </div>
+      {step === "later" ? <LaterChoices onPick={(day) => run(() => onLater(item, day))} onCancel={() => setStep("")} /> : (
+        <div className="do">
           {canMark && <button className="of-later" disabled={step === "busy"} onClick={() => setStep("later")} aria-label={`Do later: ${item.title}`}>Later</button>}
-          {item.openAgain && <button className="of-btn" onClick={item.openAgain}>Open it again</button>}
+          <span className="acts">
+          {item.openAgain && <button className="of-btn" onClick={() => (wide ? show(item, "act") : item.openAgain())}>Open it again</button>}
           {item.failed && <button className="of-btn" onClick={() => onDismiss(item)}>Got it</button>}
           {item.takeBack && <button className="of-btn" onClick={item.takeBack}>Take it back</button>}
-          {item.act && <button className="of-btn" onClick={() => (item.write ? onWrite(item) : go(...item.open))}>{item.act}</button>}
-        </>}
-      </div>
+          {item.act && <button className="of-btn" onClick={act}><span className="pic"><Icon name={picture} size={17} /></span>{item.act}</button>}
+          </span>
+        </div>
+      )}
     </li>
   );
 }
@@ -65,24 +110,25 @@ function AddTask({ onAdd }) {
   );
 }
 
-function Group({ g, open, onToggle, onMore, go, ...line }) {
+function Group({ g, open, onToggle, onMore, go, current, ...line }) {
   const n = g.items.length;
   const more = g.left.toLocaleString("en-US");
   const count = !CLOSED.includes(g.k) ? n : [n ? `${n} for today` : "Done for today", g.left > 0 && `${more} ${n ? "more" : "left"}`].filter(Boolean).join(", ");
+  const picture = <Pic icon={PICTURE[g.k] || g.k} />;
   return (
     <section data-s={g.k} className={`of-group${g.k === "first" ? " first" : ""}`}>
       <h3 id={`g-${g.k}`} className={onToggle ? "" : "of-head"}>
         {onToggle ? (
           <button className="of-head" aria-expanded={open} onClick={onToggle}>
-            <span className="name">{g.label}</span>
+            {picture}<span className="name">{g.label}</span>
             {CLOSED.includes(g.k) ? <span className="count">{count}{g.k === "contractors" && g.note ? `. ${g.note}` : ""}</span> : <span className="of-num">{count}</span>}
-            <span className="flip">{open ? "Hide" : "Show"}</span>
+            <span className="flip">{open ? "Hide" : "Show"}<Icon name="down" size={18} /></span>
           </button>
-        ) : <>{g.label}<span className="of-num">{n}</span></>}
+        ) : <>{picture}<span className="name">{g.label}</span><span className="of-num">{n}</span></>}
       </h3>
       {open && (
         <ul className="of-panel" aria-labelledby={`g-${g.k}`}>
-          {g.items.map((x) => <Line key={x.key || x.title} item={x} mixed={g.k === "first"} go={go} {...line} />)}
+          {g.items.map((x) => <Line key={keyOf(x)} item={x} on={current === keyOf(x)} mixed={g.k === "first"} go={go} {...line} />)}
           {(g.left > 0 || SEE_ALL[g.k]) && (
             <li className="of-rest">
               {g.left > 0 && <span className="soft">{n ? `${more} more after ${n === 1 ? "this" : "these"}.` : `That's enough of these for today. ${more} left.`}{g.note && g.k !== "contractors" ? ` ${g.note}.` : ""}</span>}
@@ -96,7 +142,53 @@ function Group({ g, open, onToggle, onMore, go, ...line }) {
   );
 }
 
-export default function Day({ day, status, loading, onUndo, onAdd, onMore, ...line }) {
+// The picked line, opened. Every kind has what it takes to finish it here.
+function Opened({ item, aim, by, guard, focusRef, data, leases, repairs, feed, letters, mailed, finishing, onSend, onAct, onFeed, onDone, onLater, onDismiss, go }) {
+  const { desk, again, from } = useOffice();
+  const [step, setStep] = useState("");
+  const run = async (fn) => { setStep("busy"); if (!(await fn())) setStep(""); };
+  const kind = kindOf(item);
+  const isMail = kind === "mail";
+  const tools = item.fixed ? null : step === "later" ? <LaterChoices onPick={(day) => run(() => onLater(item, day))} onCancel={() => setStep("")} /> : <>
+    <button className="of-btn" disabled={step === "busy"} onClick={() => setStep("later")}><Icon name="later" size={18} />Later</button>
+    {!isMail && <button className="of-btn" disabled={step === "busy"} onClick={() => run(() => onDone(item))}><Icon name="check" size={18} />Check off</button>}
+  </>;
+  const mail = (id) => desk?.mail.find((m) => m.id === id);
+  const letterOf = (m, more) => <Letter key={`${m.id}${again[`mail:${m.id}`] || 0}`} m={m} onSend={onSend} onAct={onAct} {...more} />;
+  const shared = { title: item.title, sub: item.sub, tools, aim, guard, focusRef, onLeave: () => backToRow(keyOf(item), by) };
+
+  if (isMail && mail(idOf(item))) return letterOf(mail(idOf(item)), { tools, focusRef });
+  if (kind === "chat") return <Thread id={item.open[2]} tools={tools} focusRef={focusRef} onChange={onFeed} />;
+  const alert = kind === "alert" && feed?.alerts.find((a) => `alert:${a.id}` === item.key);
+  if (alert) return <Alert a={alert} title={item.title} tools={tools} focusRef={focusRef} />;
+
+  const byId = (rows) => (rows || []).find((r) => String(r.id) === String(item.open?.[2] ?? idOf(item)));
+  const [look, r] = { renewal: [renewal, byId(leases)], repair: [repair, byId(repairs)], contractor: [contractor(data?.taxYear), byId(data?.contractors)], todo: [todo, byId(data?.todos)], bill: [bill, byId(data?.bills)] }[kind] || [];
+  if (r) {
+    const letter = letters[kind]?.(r);
+    const card = look.card(r);
+    return <Record {...card} {...shared} sub={kind === "bill" ? item.sub : card.sub} note={item.last} mark={nameOf(item) ? { name: nameOf(item) } : { icon: PICTURE[kind] || SECTION[kind] }} letter={letter && { ...letter, from }} mailed={letter && mailed.get(`${letter.kind}:${letter.refId}`)} buttons={kind === "repair" && finishing(r)} />;
+  }
+  const origin = kind === "task" && item.open && mail(item.open[2]);
+  if (origin) return (
+    <article className="of-item" data-s="tasks">
+      <Head mark={{ icon: "tasks" }} title={item.title} sub={item.sub} tools={tools} focusRef={focusRef} />
+      {letterOf(origin, { inside: "The email it came from" })}
+    </article>
+  );
+  return (
+    <Record s={sectionOf(item)} mark={{ icon: PICTURE[sectionOf(item)] || sectionOf(item) }} {...shared} letter={item.letter && { ...item.letter, from }}
+      buttons={(item.failed || item.takeBack || (item.act && item.open)) && <>
+        {item.takeBack && <button className="of-btn main" onClick={item.takeBack}>Take it back</button>}
+        {item.act && item.open && <button className={`of-btn${item.takeBack ? "" : " main"}`} onClick={() => go(...item.open)}>{item.act}</button>}
+        {item.failed && <button className="of-btn" onClick={() => onDismiss(item)}>Got it</button>}
+      </>} />
+  );
+}
+
+export default function Day({ day, status, loading, notice, onUndo, onAdd, onMore, onDone, onLater, onDismiss, onWrite, opened }) {
+  const { wide, places, keep, go } = useOffice();
+  const place = (places.today ||= {});
   const [flipped, setFlipped] = useState({});
   const [panel, setPanel] = useState("");
   useEffect(() => { try { setFlipped(JSON.parse(localStorage.getItem(REMEMBER)) || {}); } catch { /* starts as usual */ } }, []);
@@ -108,27 +200,79 @@ export default function Day({ day, status, loading, onUndo, onAdd, onMore, ...li
   };
   const toggle = (k) => setPanel((p) => (p === k ? "" : k));
   const list = panel === "done" ? day.done : panel === "later" ? day.putOff : [];
+
+  // ── The picked line ──
+  // Until he touches something it's whatever is at the top, because the lists
+  // come in one after another. From then on it stays his.
+  const [picked, setPicked] = useState(place.pick || null);
+  const [aim, setAim] = useState({ n: 0, by: "" });
+  const at = useRef(0); // where it stood, so the next line can take its place
+  const last = useRef(null);
+  const gone = useRef(null); // taken off by him, so nothing typed holds it open
+  const guard = useRef({}); // lines that opened by themselves, right where Send was
+  const heading = useRef(null);
+  const every = day.groups.flatMap((g) => g.items);
+  const seen = day.groups.filter((g) => isOpen(g.k)).flatMap((g) => g.items);
+  // A conversation's line gets a new name with each message in it.
+  const chat = /^chat:([^:]+)/.exec(picked || "")?.[1];
+  let item = picked && every.find((x) => keyOf(x) === picked || (chat && kindOf(x) === "chat" && x.open[2] === chat));
+  if (picked && !item) {
+    // Something typed and not sent stays in view when a check takes the line away.
+    const words = keep[chat ? `chat:${chat}` : picked];
+    const typed = last.current && (words?.trim ? words.trim() : words);
+    if (typed && gone.current !== picked) item = last.current;
+    else { item = seen[Math.min(at.current, seen.length - 1)] || every[0] || null; if (item) guard.current[keyOf(item)] = true; }
+  }
+  item ||= seen[0] || every[0] || null;
+  const current = item && keyOf(item);
+  useEffect(() => {
+    if (!wide) return;
+    if (item) last.current = item;
+    const n = seen.findIndex((x) => keyOf(x) === current);
+    if (n >= 0) at.current = n;
+    if (picked && current !== picked) { setPicked(current); if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true }); }
+    place.pick = picked ? current : place.pick;
+  });
+  const hold = () => { if (wide && !picked && current) setPicked(current); };
+  const show = (x, by) => {
+    const k = keyOf(x);
+    gone.current = null; delete guard.current[k];
+    setPicked(k); setAim((a) => ({ n: by === "act" ? a.n + 1 : 0, by }));
+  };
+  const off = (fn) => (x, ...rest) => { gone.current = keyOf(x); return fn(x, ...rest); };
+  const doing = { onDone: off(onDone), onLater: off(onLater), onDismiss: off(onDismiss) };
+  const letgo = (fn) => (...a) => { gone.current = current; return fn(...a); };
+  const finishing = (r) => opened.finishing(r, letgo);
+  const onAct = (what, m) => (what === "handled" ? letgo(opened.onAct) : opened.onAct)(what, m);
+
   return (
-    <div className="of-day">
-      <div className="of-dayhead">
-        <h2>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h2>
-        <p>
-          {day.done.length > 0 && <><button className="of-link" aria-expanded={panel === "done"} onClick={() => toggle("done")}>{day.done.length} done</button>, </>}
-          {day.count} left today
-          {day.putOff.length > 0 && <>, <button className="of-link" aria-expanded={panel === "later"} onClick={() => toggle("later")}>{day.putOff.length} put off</button></>}
-        </p>
-        <button className="of-btn" aria-expanded={panel === "add"} onClick={() => toggle("add")}>Add a task</button>
+    <Panes place={place} icon="today" onTouch={hold} busy={/reading/i.test(loading || "")} blank={loading ? "" : "Nothing is waiting for you."} list={<>
+      <div className="of-listhead">
+        <Pic icon="today" day="" />
+        <div>
+          <h2>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h2>
+          <p>
+            {day.done.length > 0 && <><button className="of-link" aria-expanded={panel === "done"} onClick={() => toggle("done")}>{day.done.length} done</button>, </>}
+            {(!loading || day.count > 0) && `${day.count} left today`}
+            {day.putOff.length > 0 && <>, <button className="of-link" aria-expanded={panel === "later"} onClick={() => toggle("later")}>{day.putOff.length} put off</button></>}
+          </p>
+        </div>
+        <button className="of-btn" aria-expanded={panel === "add"} onClick={() => toggle("add")}><Icon name="plus" size={18} />Add a task</button>
       </div>
       {panel === "add" && <AddTask onAdd={onAdd} />}
       {list.length > 0 && (
-        <ul className="of-panel of-done" aria-label={panel === "done" ? "Done today" : "Put off for later"}>
+        <ul className="of-done" aria-label={panel === "done" ? "Done today" : "Put off for later"}>
           {list.map((x) => <li key={x.key}><span>{x.title}{x.by ? <span className="soft"> by {x.by}</span> : ""}{x.sub ? <span className="soft">, {x.sub}</span> : ""}</span>{x.undo && <button className="of-link" onClick={() => onUndo(x)}>Put it back</button>}</li>)}
         </ul>
       )}
-      {loading && <p className="of-empty of-panel" role="status">{loading}</p>}
-      {!loading && !day.count && <p className="of-empty of-panel">You&apos;re done for today.</p>}
-      {day.groups.map((g) => <Group key={g.k} g={g} open={isOpen(g.k)} onToggle={g.k === "first" ? null : () => flip(g.k)} onMore={onMore} {...line} />)}
-      <p className="of-status soft">{status}</p>
-    </div>
+      {notice}
+      {loading && <p className={`of-empty${/reading/i.test(loading) ? " busy" : ""}`} role="status">{loading}</p>}
+      {!loading && !day.count && <p className="of-empty">You&apos;re done for today.</p>}
+      {day.groups.map((g) => <Group key={g.k} g={g} open={isOpen(g.k)} current={wide ? current : null} onToggle={g.k === "first" ? null : () => flip(g.k)} onMore={onMore} go={go} show={show} onWrite={onWrite} {...doing} />)}
+      {/reading buildium/i.test(loading) && <Ghost rows={day.groups.length ? 4 : 7} />}
+      <p className="of-status">{status}</p>
+    </>}>
+      {wide && item && <Opened key={current} item={item} aim={aim.n} by={aim.by} guard={guard.current[current]} focusRef={heading} go={go} {...opened} {...doing} {...{ finishing, onAct }} />}
+    </Panes>
   );
 }

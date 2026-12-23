@@ -1,11 +1,14 @@
 "use client";
 // Pieces shared by the dashboard's sections.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BLANK, money } from "@/lib/office/letters";
 import { eastern } from "@/lib/office/times";
+import Icon from "./icons";
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-export const shortDate = (d) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "");
+const written = (o) => (d) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { ...o, timeZone: "UTC" }) : "");
+export const shortDate = written({ month: "short", day: "numeric", year: "numeric" });
+export const shorter = written({ month: "short", day: "numeric" });
 // The day a moment fell on here. The moment itself is saved in UTC.
 const dayOf = (at) => shortDate(eastern(new Date(at)).date);
 export const ago = (n) => (n <= 0 ? "today" : n === 1 ? "yesterday" : `${plural(n, "day")} ago`);
@@ -17,6 +20,8 @@ export const clock = (at) => {
   const d = new Date(at); const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
 };
+// The same at the edge of a row: the time today, only the day before that.
+export const brief = (at) => (at ? clock(at).split(", ")[0] : "");
 
 export async function call(url, body) {
   const res = await fetch(url, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -27,11 +32,19 @@ export async function call(url, body) {
   throw Object.assign(new Error(j.error || "Something went wrong. Try again in a minute."), { signedOut: res.status === 401, status: res.status });
 }
 
+// What every section needs from Office.jsx: who's signed in, what's typed and not
+// sent, what's being sent right now, and whether there's room for two panes.
+export const Shared = createContext(null);
+export const useOffice = () => useContext(Shared);
+
+const ROOM = "(min-width: 1100px)";
+const watch = (fn) => { const m = window.matchMedia(ROOM); m.addEventListener("change", fn); return () => m.removeEventListener("change", fn); };
+export const useWide = () => useSyncExternalStore(watch, () => window.matchMedia(ROOM).matches, () => true);
+
 export const Contact = ({ email, phone }) => (
   <>
-    {email && <a href={`mailto:${email}`}>{email}</a>}
-    {email && phone && ", "}
-    {phone && <a href={`tel:${phone.replace(/[^\d+]/g, "")}`}>{phone}</a>}
+    {email && <a className="of-reach" href={`mailto:${email}`}><Icon name="email" size={17} />{email}</a>}
+    {phone && <a className="of-reach" href={`tel:${phone.replace(/[^\d+]/g, "")}`}><Icon name="phone" size={17} />{phone}</a>}
     {!email && !phone && "No email or phone in Buildium"}
   </>
 );
@@ -39,6 +52,38 @@ export const Contact = ({ email, phone }) => (
 // Red is late or missing and amber is soon. Anything else is plain text.
 export const Pill = ({ tone = "", children }) => <span className={`of-pill ${tone}`}>{children}</span>;
 export const Tone = ({ tone, children }) => (tone ? <Pill tone={tone}>{children}</Pill> : children);
+
+// The round mark at the start of a row: initials for a person or a company, a
+// picture for a thing. `plain` is a picture without the circle, for a list where
+// every row would have the same one.
+const initials = (name) => {
+  const w = String(name || "").replace(/@.*/, "").split(/ and |[\s.]+/).filter((x) => /^[A-Za-z0-9]/.test(x));
+  return ((w[0]?.[0] || "?") + (w[1]?.[0] || "")).toUpperCase();
+};
+export const Mark = ({ name, icon, s, big, plain }) => (
+  <span className={`of-mark${big ? " big" : ""}${plain ? " plain" : ""}`} data-s={s} aria-hidden="true">{icon ? <Icon name={icon} size={big ? 22 : plain ? 20 : 19} /> : <i data-t={initials(name)} />}</span>
+);
+
+// A section's picture in a square of its color, before a heading.
+export const Pic = ({ icon, day }) => <span className="of-pic" data-day={day} aria-hidden="true"><Icon name={icon} size={17} /></span>;
+export const ListHead = ({ icon, title, note, children }) => (
+  <div className="of-listhead"><Pic icon={icon} /><div><h2>{title}</h2>{note && <p>{note}</p>}</div>{children}</div>
+);
+// Rows that are still on their way.
+export const Ghost = ({ rows = 7 }) => <div className="of-ghost" aria-hidden="true">{Array.from({ length: rows }, (_, i) => <div key={i}><i /><b /><s /></div>)}</div>;
+const PaneGhost = () => <div className="of-ghost pane" aria-hidden="true"><div><i /><b /><s /></div>{[88, 94, 62, 0, 91, 47].map((w, i) => <u key={i} style={{ width: `${w}%` }} />)}</div>;
+// A row keeps its height while its buttons are out, however its words fall then.
+export const steady = {
+  onPointerEnter: (e) => { if (e.pointerType === "mouse") e.currentTarget.style.minHeight = `${e.currentTarget.offsetHeight}px`; },
+  onPointerLeave: (e) => { e.currentTarget.style.minHeight = ""; },
+};
+
+// The bar with Send shows whole or not at all. While only its top would peek over
+// the bottom of the pane, it waits and the message runs on in its place.
+export const whole = (el) => el && new IntersectionObserver(([e], eye) => {
+  if (!el.isConnected) return eye.disconnect();
+  el.toggleAttribute("data-cut", e.isIntersecting && e.intersectionRatio < 0.96);
+}, { threshold: [0, 0.01, 0.96, 1] }).observe(el);
 
 // The buttons that narrow a list. The chosen one is part of the address.
 export function Chips({ items, active, pick }) {
@@ -57,14 +102,120 @@ export function Chips({ items, active, pick }) {
   );
 }
 
-// One list: buttons to narrow it, and rows that open.
-// A filter's `was` holds names it had in older addresses.
-export function List({ rows, label, cols, filters, first, focus, pick, details, letter, kind, refOf = (r) => r.id, doneLabel, extra, log, onWrite, onDone, empty = "Nothing here right now.", all }) {
+// ── The two panes ──
+// The list at the left and what's picked in it at the right. Where there isn't
+// room for both, the item opens over the list, which stays as it was underneath.
+// `place` remembers how far down the list was and what was open.
+// `busy` draws the shape of an item while the first one is on its way.
+export function Panes({ place, list, children, open, back, onTouch, icon, busy, blank = "There's nothing to open here." }) {
+  const { wide } = useOffice();
+  const box = useRef(null);
+  useLayoutEffect(() => { if (wide) box.current.scrollTop = place.top || 0; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Up and down move through the list while the keyboard is in it.
+  const keys = (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1, Home: -1e9, End: 1e9 }[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const rows = [...box.current.querySelectorAll("[data-pick]")];
+    const at = rows.findIndex((r) => r.closest("[data-row]") === e.target.closest("[data-row]"));
+    if (at < 0) return;
+    e.preventDefault();
+    const next = rows[Math.min(rows.length - 1, Math.max(0, at + step))];
+    next.focus({ preventScroll: true });
+    next.closest("[data-row]").scrollIntoView({ block: "nearest" });
+    if (wide) next.click();
+  };
+  return (
+    <div className="of-panes" onPointerDownCapture={onTouch} onKeyDownCapture={onTouch}>
+      <div className="of-list" hidden={!wide && Boolean(open)}>
+        <div className="of-scroll" ref={box} onKeyDown={keys} onScroll={(e) => { place.top = e.currentTarget.scrollTop; }}>{list}</div>
+      </div>
+      {(wide || open) && (
+        <section className="of-pane" aria-label="What's picked in the list">
+          {!wide && back}
+          {children || (busy ? <PaneGhost /> : <div className="of-blank">{blank && <><span><Icon name={icon} size={26} /></span><p>{blank}</p></>}</div>)}
+        </section>
+      )}
+    </div>
+  );
+}
+export const Back = ({ to, onClick, children }) => (
+  <div className="of-step"><button className="of-btn quiet" onClick={onClick}><Icon name="back" size={18} />Back to {to}</button>{children}</div>
+);
+
+// Puts the keyboard back on the row a letter was opened from.
+export const backToRow = (id, by) => {
+  const row = document.querySelector(`[data-row="${CSS.escape(String(id))}"]`);
+  (by === "act" ? row?.querySelector(".act .of-btn, .do .of-btn:last-child") || row?.querySelector("[data-pick]") : row?.querySelector("[data-pick]"))?.focus();
+};
+
+// ── What opens at the right ──
+// The heading, what's known, what can be done, and the letter ready to go.
+// `aim` goes up each time a button asks for the letter itself.
+export function Record({ s, mark, tag, title, sub, note, facts = [], tools, buttons, letter, mailed, aim = 0, guard, onLeave, focusRef, children }) {
+  const { wide, keep, write, again } = useOffice();
+  const key = letter && `${letter.kind}:${letter.refId}`;
+  const [open, setOpen] = useState(!mailed || Boolean(keep[key]));
+  const was = useRef(Boolean(mailed));
+  useEffect(() => { if (was.current !== Boolean(mailed)) { was.current = Boolean(mailed); setOpen(!mailed); } }, [mailed]);
+  const [asked, setAsked] = useState(0);
+  useEffect(() => { if (aim) setOpen(true); }, [aim]);
+  const known = facts.filter((d) => d && d[1] != null && d[1] !== "" && d[1] !== false);
+  const lead = known.filter((d) => d[2]); // what the letter is about, so it comes before it
+  const rest = known.filter((d) => !d[2]);
+  const writing = Boolean(letter) && wide && open;
+  return (
+    <article className={`of-item${writing ? "" : " short"}`} data-s={s}>
+      <Head {...{ mark, title, sub, tools, focusRef }} tag={tag} />
+      <div className={`of-inside${writing ? " two" : ""}`}>
+        {(lead.length > 0 || note) && <div className="of-lead">
+          {note && <p className="of-note late">{note}</p>}
+          {lead.length > 0 && <dl>{lead.map(([k, v]) => <Pair key={k} k={k} v={v} />)}</dl>}
+        </div>}
+        {letter && (writing
+          ? <Compose key={`${key}${again[key] || 0}`} mail={letter} aim={aim + asked} guard={guard} onLeave={onLeave} />
+          : <div className="of-write"><button className="of-btn main" onClick={() => { if (wide) { setOpen(true); setAsked((n) => n + 1); } else write(letter); }}>{letter.label}</button></div>)}
+        {(rest.length > 0 || mailed || buttons || children) && <div className="of-more">
+          {(rest.length > 0 || mailed) && <dl>
+            {mailed && <Pair k="Emailed" v={`${dayOf(mailed.at)}${mailed.by ? ` by ${mailed.by}` : ""}`} />}
+            {rest.map(([k, v]) => <Pair key={k} k={k} v={v} />)}
+          </dl>}
+          {buttons && <div className="row">{buttons}</div>}
+          {children}
+        </div>}
+      </div>
+    </article>
+  );
+}
+export function Head({ mark, tag, title, sub, when, tools, focusRef }) {
+  return (
+    <header className="of-itemhead">
+      <Mark {...mark} big />
+      <div className="t">
+        <h2 className="of-subject" ref={focusRef} tabIndex={-1}>{title}</h2>
+        {(sub || tag || when) && <div className="by">{sub && <p>{sub}</p>}{tag && <span className="of-tags">{tag}</span>}{when && <span className="when">{when}</span>}</div>}
+      </div>
+      {tools && <div className="of-tools">{tools}</div>}
+    </header>
+  );
+}
+const LONG = /^(What they wrote|Notes|Contact|Where it stands|Properties|Emails sent|Past terms|Check this)$/;
+export const Pair = ({ k, v }) => <div className={LONG.test(k) || k.length > 18 || (typeof v === "string" && (v.length > 48 || /\n/.test(v))) ? `long${/wrote|Notes/.test(k) ? " said" : ""}` : undefined}><dt>{k}</dt><dd>{v}</dd></div>;
+
+// One list: buttons to narrow it, rows, and the picked one at the right.
+// A filter's `was` holds names it had in older addresses. `row` says what a row
+// shows and `card` what opens. `lead` is a first row that isn't one of the rows.
+export function List({ rows, label, heads, name, back, row, card, filters, first, focus, pick, letter, kind, refOf = (r) => r.id, doneLabel, extra, log, onDone, empty = "Nothing here right now.", all, head, tail, lead }) {
+  const { wide, places, keep, write, go } = useOffice();
+  const place = (places[name] ||= {});
   const isDone = (r) => Boolean(kind && log.done.has(`${kind}:${refOf(r)}`));
   const target = focus && rows.find((r) => String(r.id) === String(focus));
-  const [open, setOpen] = useState(target ? target.id : null);
-  const [limit, setLimit] = useState(25);
+  const [open, setOpen] = useState(target ? target.id : lead?.start ? lead.id : place.pick ?? null);
+  const [aim, setAim] = useState({ n: 0, by: "" });
+  const [limit, setLimit] = useState(Math.max(25, place.limit || 0));
   const [showDone, setShowDone] = useState(Boolean(target && isDone(target)));
+  const at = useRef(0); // where the picked row stood, so the next one can take its place
+  const gone = useRef(null); // taken off by him, so nothing typed holds it open
+  const heading = useRef(null);
 
   const left = rows.filter((r) => !isDone(r));
   const finished = rows.filter(isDone);
@@ -72,77 +223,95 @@ export function List({ rows, label, cols, filters, first, focus, pick, details, 
   // Sent here for one row, so use a button that has that row in it.
   const active = target && named && !named.test(target) ? filters.find((f) => f.test(target)) || named : named;
   const shown = showDone ? finished : active ? left.filter(active.test) : left;
-  const columns = cols.filter((c) => !c.hide?.(showDone ? "" : active?.k));
+
+  // The picked one. When it leaves the list the next one takes its place, unless
+  // something typed for it would go out of sight without him doing anything.
+  const onLead = lead && open === lead.id;
+  let now = shown.findIndex((r) => r.id === open);
+  const held = now < 0 && !onLead && gone.current !== open && rows.find((r) => r.id === open && kind && keep[`${kind}:${refOf(r)}`]);
+  const moved = now < 0 && !held && !onLead;
+  if (moved) now = open == null ? 0 : Math.min(at.current, shown.length - 1);
+  const cur = onLead ? null : held || shown[now] || null;
+  useEffect(() => {
+    if (now >= 0) at.current = now;
+    if (!wide) return;
+    if (cur && cur.id !== open) { const next = open != null; setOpen(cur.id); if (next && document.activeElement === document.body) heading.current?.focus({ preventScroll: true }); }
+    if (cur || onLead) place.pick = onLead ? lead.id : cur.id;
+  });
+  useEffect(() => { place.limit = limit; }, [limit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const guard = useRef({}); // rows that opened by themselves, right where Send was
+  const after = useRef(false); // the first row's button was just pressed
+  if (moved && (open != null || after.current) && cur) guard.current[cur.id] = true;
 
   useEffect(() => {
     if (!target) return;
-    setOpen(target.id); setLimit((n) => Math.max(n, shown.indexOf(target) + 1));
-    requestAnimationFrame(() => document.getElementById(`row-${target.id}`)?.scrollIntoView({ block: "center" }));
+    setOpen(target.id); setShowDone(isDone(target)); setLimit((n) => Math.max(n, shown.indexOf(target) + 1));
+    if (wide) requestAnimationFrame(() => document.getElementById(`row-${target.id}`)?.scrollIntoView({ block: "center" }));
   }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The first row was dealt with, so the list itself is next.
+  useEffect(() => { if (lead?.passed) { after.current = true; setOpen(null); } }, [lead?.passed]);
   const choose = (k) => { setShowDone(false); setLimit(25); setOpen(null); pick(k); };
+  const show = (id, by) => {
+    gone.current = null; after.current = false; delete guard.current[id];
+    setOpen(id); setAim((a) => ({ n: by === "act" ? a.n + 1 : 0, by }));
+  };
+  const openRow = (r) => (wide ? show(r.id, "row") : go(name.split("-")[0], first, r.id));
+  const taken = (fn) => (...a) => { gone.current = open; return fn(...a); };
 
+  const mine = (r) => (kind ? log.mailed.get(`${kind}:${refOf(r)}`) : null);
+  const item = wide ? cur : target;
   return (
-    <>
-      {filters && <Chips items={filters.map((f) => ({ ...f, n: left.filter(f.test).length }))} active={showDone ? null : active.k} pick={choose} />}
-      {!showDone && active?.note && shown.length > 0 && <p className="of-intro soft">{active.note}</p>}
-      <div className="of-panel">
-        {shown.length === 0 ? (
-          <div className="of-empty"><p>{active?.empty || empty}</p>{all && active !== filters[0] && left.some(filters[0].test) && <button className="of-btn" onClick={() => choose(filters[0].k)}>{all}</button>}</div>
-        ) : (
-          <table aria-label={label}>
-            <thead><tr>{columns.map((c) => <th key={c.h} scope="col" className={c.num ? "num" : undefined}>{c.h}</th>)}{letter && <th scope="col" className="act">Email</th>}</tr></thead>
-            {shown.slice(0, limit).map((r) => {
-              const mailed = kind && log.mailed.get(`${kind}:${refOf(r)}`);
-              const mail = letter?.(r);
-              return (
-                <tbody key={r.id} id={`row-${r.id}`}>
-                  <tr>
-                    {columns.map((c, i) => (
-                      <td key={c.h} className={[c.nw && "nw", c.num && "num"].filter(Boolean).join(" ") || undefined} data-h={i && !c.plain ? c.h : ""}>
-                        {i ? c.v(r) : <button className="of-name" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>{c.v(r)}</button>}
-                        {c.tag?.(r) && <span className="of-tag hot">{c.tag(r)}</span>}
-                        {c.sub?.(r) && <small>{c.sub(r)}</small>}
-                      </td>
-                    ))}
-                    {letter && (
-                      <td className="act" data-h="">
-                        {mail && <button className="of-btn" onClick={() => onWrite(mail)}>{mail.label}</button>}
-                        {mailed && <small>Emailed {dayOf(mailed.at)}</small>}
-                      </td>
-                    )}
-                  </tr>
-                  {open === r.id && (
-                    <tr className="of-more"><td colSpan={columns.length + (letter ? 1 : 0)}>
-                      <dl>
-                        {details(r).filter((d) => d && d[1] != null && d[1] !== "" && d[1] !== false).map(([k, v]) => (
-                          <Pair key={k} k={k} v={v} />
-                        ))}
-                        {mailed && <Pair k="Emailed" v={`${dayOf(mailed.at)}${mailed.by ? ` by ${mailed.by}` : ""}`} />}
-                      </dl>
-                      {(doneLabel || extra) && (
-                        <div className="row">
-                          {extra?.(r)}
-                          {doneLabel && <button className="of-btn" onClick={() => onDone(kind, refOf(r), !isDone(r))}>{isDone(r) ? "Put it back on the list" : doneLabel}</button>}
-                        </div>
-                      )}
-                    </td></tr>
-                  )}
-                </tbody>
-              );
-            })}
-          </table>
-        )}
-        {(shown.length > limit || finished.length > 0) && (
-          <div className="of-foot">
-            {shown.length > limit && <button className="of-btn" onClick={() => setLimit(limit + 50)}>Show {Math.min(50, shown.length - limit)} more</button>}
-            {finished.length > 0 && <button className="of-link" onClick={() => setShowDone(!showDone)}>{showDone ? "Back to the list" : `Show the ${finished.length} taken off`}</button>}
-          </div>
-        )}
-      </div>
-    </>
+    <Panes place={place} icon={name.split("-")[0]} open={Boolean(target)} back={<Back to={back} onClick={() => go(name.split("-")[0], first, null, true)} />}
+      list={<>
+        {head}
+        {lead && wide && lead.row(open === lead.id, (by) => show(lead.id, by))}
+        {lead?.then}
+        {filters && <Chips items={filters.map((f) => ({ ...f, n: left.filter(f.test).length }))} active={showDone ? null : active.k} pick={choose} />}
+        {!showDone && active?.note && shown.length > 0 && <p className="of-intro">{active.note}</p>}
+        <div className="of-panel">
+          {shown.length === 0 ? (
+            <div className="of-empty"><p>{active?.empty || empty}</p>{all && active !== filters[0] && left.some(filters[0].test) && <button className="of-btn" onClick={() => choose(filters[0].k)}>{all}</button>}</div>
+          ) : (
+            <table aria-label={label}>
+              <thead><tr><th scope="col">{heads[0]}</th><th scope="col" className="edge">{heads[1]}</th>{letter && <th scope="col" className="act">Email</th>}</tr></thead>
+              {shown.slice(0, limit).map((r) => {
+                const x = row(r); const mailed = mine(r); const mail = letter?.(r); const on = wide && cur?.id === r.id;
+                return (
+                  <tbody key={r.id} id={`row-${r.id}`} data-row={r.id} className={on ? "on" : undefined}><tr {...steady}>
+                    <td className="who">
+                      <Mark {...x.mark} />
+                      <div>
+                        <span className="nm"><button className="of-name" data-pick="" aria-current={on || undefined} onClick={() => openRow(r)}>{x.name}</button>{x.tag}</span>
+                        {x.line && <small>{x.line}</small>}
+                        {kind && keep[`${kind}:${refOf(r)}`] ? <small className="mine">You started this email. It hasn&apos;t been sent.</small> : mailed && <small className="sent"><Icon name="check" size={16} />Emailed {dayOf(mailed.at)}</small>}
+                      </div>
+                    </td>
+                    <td className="edge">{x.edge}{x.under && <small>{x.under}</small>}</td>
+                    {letter && <td className="act">{mail && <button className="of-btn" onClick={() => (wide ? show(r.id, "act") : write(mail))}>{mail.label}</button>}</td>}
+                  </tr></tbody>
+                );
+              })}
+            </table>
+          )}
+          {(shown.length > limit || finished.length > 0) && (
+            <div className="of-foot">
+              {shown.length > limit && <button className="of-btn" onClick={() => setLimit(limit + 50)}>Show {Math.min(50, shown.length - limit)} more</button>}
+              {finished.length > 0 && <button className="of-link" onClick={() => { setShowDone(!showDone); setOpen(null); }}>{showDone ? "Back to the list" : `Show the ${finished.length} taken off`}</button>}
+            </div>
+          )}
+        </div>
+        {tail}
+      </>}>
+      {onLead && wide ? lead.pane : item && (
+        <Record key={item.id} {...card(item)} letter={letter?.(item)} mailed={mine(item)} aim={aim.n} guard={guard.current[item.id]} focusRef={heading} onLeave={() => backToRow(item.id, aim.by)}
+          buttons={(doneLabel || extra) && <>
+            {extra?.(item, taken)}
+            {doneLabel && <button className="of-btn" onClick={() => taken(onDone)(kind, refOf(item), !isDone(item))}>{isDone(item) ? "Put it back on the list" : doneLabel}</button>}
+          </>} />
+      )}
+    </Panes>
   );
 }
-export const Pair = ({ k, v }) => <><dt>{k}</dt><dd>{v}</dd></>;
 
 // Marking a repair finished is the one button here that changes Buildium, so it
 // asks first.
@@ -154,13 +323,13 @@ export function FinishRepair({ row, onFinish }) {
     const problem = await onFinish(row);
     if (problem) { setError(problem); setStep(""); }
   };
-  if (!step) return <><button className="of-btn" onClick={() => setStep("ask")}>Mark finished</button>{error && <span className="late" role="alert">{error}</span>}</>;
+  if (!step) return <><button className="of-btn" onClick={() => setStep("ask")}><Icon name="check" size={18} />Mark finished</button>{error && <span className="late" role="alert">{error}</span>}</>;
   return (
-    <>
-      <span>Mark this completed in Buildium? If the resident uses the app, they get a notification.</span>
+    <div className="of-ask">
+      <p>Mark this completed in Buildium? If the resident uses the app, they get a notification.</p>
       <button className="of-btn main" disabled={step === "busy"} onClick={go}>{step === "busy" ? "Saving" : "Yes, it's finished"}</button>
       <button className="of-btn" disabled={step === "busy"} onClick={() => setStep("")}>Cancel</button>
-    </>
+    </div>
   );
 }
 
@@ -170,26 +339,45 @@ const inSentence = (rent) => {
   const n = Number(rent.replace(/[$,\s]/g, ""));
   return `$${n > 0 ? dollars(n).slice(1) : BLANK} a month`;
 };
+const OF = { renewal: "renewals", repair: "repairs", contractor: "contractors", owner: "owners" };
 
-// `keep` holds what's been typed and not sent, so closing this loses nothing.
-export function Compose({ mail, me, keep, onClose, onSent }) {
+// The letter. It sits in the right-hand pane, or fills the screen (`modal`) where
+// there's no room for one. `keep` holds what's been typed and not sent, so
+// leaving it loses nothing. `guard` is for a letter that opened by itself right
+// where the last one's Send was: a second press there must not send this one too.
+export function Compose({ mail: given, modal, aim, guard, onClose, onLeave }) {
+  const { me, keep, flying, sendLetter, tell } = useOffice();
   const box = useRef(null);
+  const [mail] = useState(given);
   const key = `${mail.kind}:${mail.refId}`;
   // An offer that was started isn't the start of a follow-up.
   const [had] = useState(() => { const x = keep[key]; return x && (!x.label || x.label === mail.label) ? x : undefined; });
-  const fresh = { to: mail.to || "", subject: mail.subject, text: mail.text, rent: "" };
+  const [fresh] = useState({ to: mail.to || "", subject: mail.subject, text: mail.text, rent: "" });
   const [form, setForm] = useState(() => ({ ...fresh, ...had }));
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [settled, setSettled] = useState(!guard);
+  const here = useRef(false);
+  const busy = flying.includes(key); // also when he left this letter and came back
   const { to, subject, text, rent } = form;
   const blanks = `${subject}${text}`.includes(BLANK);
   const asksRent = mail.rent !== undefined;
+  useEffect(() => { here.current = true; const t = setTimeout(() => setSettled(true), 1000); return () => { here.current = false; clearTimeout(t); }; }, []);
   // Closed properly on the way out, so the keyboard goes back to where it was.
   useLayoutEffect(() => {
+    if (!modal) return undefined;
     const d = box.current;
     d.showModal(); d.querySelector("input").focus();
     return () => d.close();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const before = useRef(0);
+  useEffect(() => { 
+    if (aim > before.current) {
+      box.current.querySelector("input").focus();
+      // On a short screen the facts would leave no room for the letter.
+      const pane = !modal && box.current.closest(".of-item");
+      if (pane && pane.getBoundingClientRect().bottom - box.current.getBoundingClientRect().top < 430) box.current.scrollIntoView({ block: "start" });
+    }
+    before.current = aim; }, [aim]);
 
   const change = (part) => {
     const next = { ...form, ...part };
@@ -199,16 +387,20 @@ export function Compose({ mail, me, keep, onClose, onSent }) {
   const setRent = (value) => change({ rent: value, text: text.replace(inSentence(rent), () => inSentence(value)) });
   const send = async (e) => {
     e.preventDefault();
-    if (busy || blanks) return;
-    setBusy(true); setError("");
-    try { onSent(mail, form, await call("/api/office/email", { kind: mail.kind, ref: mail.refId, to, subject, text })); }
-    catch (x) { setError(x.message); setBusy(false); }
+    if (busy || blanks || !settled) return;
+    setError("");
+    try { await sendLetter(mail, form); }
+    catch (x) { if (here.current) setError(x.message); else tell(`Your email to ${to} may not have gone out. ${x.message}`, null, true); }
+  };
+  // Enter in a one-line box would send a half-finished letter.
+  const keys = (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();
+    if (e.key === "Escape" && !modal) { e.preventDefault(); onLeave?.(); }
   };
   return (
-    <dialog ref={box} className="of-mail" data-s={{ renewal: "renewals", repair: "repairs", contractor: "contractors", owner: "owners" }[mail.kind]} aria-labelledby="of-mail-title" onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}>
-      {/* Enter in a one-line box would send a half-finished letter. */}
-      <form onSubmit={send} onKeyDown={(e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault(); }}>
-        <h2 id="of-mail-title">{mail.heading || "Email"} to {mail.title}</h2>
+    <dialog ref={box} open={modal ? undefined : true} className={`of-mail${modal ? " sheet" : ""}`} data-s={OF[mail.kind]} aria-labelledby="of-mail-title" onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}>
+      <form onSubmit={send} onKeyDown={keys}>
+        <h3 id="of-mail-title"><Icon name="email" size={19} />{mail.heading || "Email"} to {mail.title}</h3>
         {had && <p className="of-note">This is the one you started earlier. <button type="button" className="of-link" onClick={() => change(fresh)}>Start over</button></p>}
         {asksRent && (
           <label className="rent">New rent a month
@@ -216,17 +408,19 @@ export function Compose({ mail, me, keep, onClose, onSent }) {
             {rent && !text.includes(inSentence(rent)) && <span className="late">You changed that sentence in the letter, so put the rent there too.</span>}
           </label>
         )}
-        <label>To<input type="email" required value={to} onChange={(e) => change({ to: e.target.value })} placeholder="No email in Buildium, type one here" /></label>
-        <label>Subject<input required maxLength={200} value={subject} onChange={(e) => change({ subject: e.target.value })} /></label>
-        <label>Message<textarea required value={text} onChange={(e) => change({ text: e.target.value })} /></label>
-        <div className="foot">
-        <p className={blanks ? "late" : "soft"}>{blanks ? (asksRent ? "Type the new rent first." : `Fill in each ${BLANK} before sending.`) : mail.from ? `This goes out from ${mail.from}.` : `Replies go to ${me.email}, and you'll get a copy.`}</p>
-        {error && <p className="late" role="alert">{error}</p>}
-        <div className="row">
-          <button className="of-btn main" disabled={busy || blanks}>{busy ? "Sending" : "Send"}</button>
-          <button type="button" className="of-btn" disabled={busy} onClick={onClose}>Close</button>
+        <label className="line"><span>To</span><input type="email" required value={to} onChange={(e) => change({ to: e.target.value })} placeholder="No email in Buildium, type one here" /></label>
+        <label className="line"><span>Subject</span><input required maxLength={200} value={subject} onChange={(e) => change({ subject: e.target.value })} /></label>
+        <div className="write"><div className="over">
+          <label className="text"><span>Message</span><textarea required value={text} onChange={(e) => change({ text: e.target.value })} /></label>
         </div>
-        </div>
+        <div className="foot" ref={whole}>
+          {error && <p className="late" role="alert">{error}</p>}
+          <div className="row">
+            <button className={`of-btn main${settled || blanks ? "" : " hold"}`} disabled={busy || blanks || !settled}>{busy ? "Sending" : "Send"}</button>
+            {modal && <button type="button" className="of-btn" disabled={busy} onClick={onClose}>Close</button>}
+            <p className={blanks ? "late" : "soft"}>{blanks ? (asksRent ? "Type the new rent first." : `Fill in each ${BLANK} before sending.`) : given.from ? `This goes out from ${given.from}.` : `Replies go to ${me.email}, and you'll get a copy.`}</p>
+          </div>
+        </div></div>
       </form>
     </dialog>
   );

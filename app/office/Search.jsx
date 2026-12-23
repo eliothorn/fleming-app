@@ -2,7 +2,7 @@
 // The search box at the top looks through every section at once.
 import { useMemo, useState } from "react";
 import { haystack, matches, words } from "@/lib/office/search";
-import { plural, shortDate } from "./parts";
+import { Pic, plural, shortDate } from "./parts";
 
 const FEW = 5;
 const row = (id, title, sub, more, first = null) => ({ id, first, title, sub, hay: haystack([title, sub, more]) });
@@ -27,21 +27,26 @@ export default function Search({ find, desk, feed, leases, data, repairs, go, on
   const loading = !desk || !feed || !leases || !data;
 
   return (
-    <>
-      <h2>Search</h2>
-      <p className="of-intro soft" role="status">{total ? `${plural(total, "match", "matches")} for ${find.trim()}.` : ""}{loading ? " Some lists are still loading." : ""}</p>
-      {!total && <div className="of-empty of-panel"><p>Nothing here matches {find.trim()}. Finished repairs aren&apos;t listed.</p><button className="of-btn" onClick={onClear}>Clear search</button></div>}
-      {found.map((p) => (
-        <section key={p.k} data-s={p.k} className="of-group" aria-labelledby={`f-${p.k}`}>
-          <h3 id={`f-${p.k}`} className="of-head">{p.label}<span className="of-num">{p.rows.length}</span></h3>
-          <ul className="of-panel of-found">
-            {(all[p.k] ? p.rows : p.rows.slice(0, FEW)).map((r) => (
-              <li key={`${r.first}${r.id}`}><button onClick={() => go(p.k, r.first, r.id)}><b>{r.title}</b>{r.sub && <span>{r.sub}</span>}</button></li>
-            ))}
-            {p.rows.length > FEW && !all[p.k] && <li className="of-rest"><button className="of-link" onClick={() => setAll((a) => ({ ...a, [p.k]: true }))}>Show all {p.rows.length}</button></li>}
-          </ul>
-        </section>
-      ))}
-    </>
+    <div className="of-page">
+      <div className="of-pagehead">
+        <h2>Search</h2>
+        <p className="soft" role="status">{total ? `${plural(total, "match", "matches")} for ${find.trim()}.` : ""}{loading ? " Some lists are still loading." : ""}</p>
+        {total > 0 && <button className="of-btn quiet" onClick={onClear}>Clear search</button>}
+      </div>
+      {!total && <div className="of-empty of-card"><p>Nothing here matches {find.trim()}. Finished repairs aren&apos;t listed.</p><button className="of-btn" onClick={onClear}>Clear search</button></div>}
+      <div className={`of-results${found.length === 1 ? " one" : ""}`}>
+        {found.map((p) => (
+          <section key={p.k} data-s={p.k} className="of-group of-card" aria-labelledby={`f-${p.k}`}>
+            <h3 id={`f-${p.k}`} className="of-head"><Pic icon={p.k} />{p.label}<span className="of-num">{p.rows.length}</span></h3>
+            <ul className="of-panel of-found">
+              {(all[p.k] ? p.rows : p.rows.slice(0, FEW)).map((r) => (
+                <li key={`${r.first}${r.id}`}><button onClick={() => go(p.k, r.first, r.id)}><b>{r.title}</b>{r.sub && <span>{r.sub}</span>}</button></li>
+              ))}
+              {p.rows.length > FEW && !all[p.k] && <li className="of-rest"><button className="of-link" onClick={() => setAll((a) => ({ ...a, [p.k]: true }))}>Show all {p.rows.length}</button></li>}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
   );
 }
