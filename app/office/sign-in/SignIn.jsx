@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { getEnabledProviders, liveMode, sendMagicLink, signIn, signInWithGoogle, verifyCode } from "@/lib/auth/client";
 import { headForOffice } from "@/lib/auth/next";
-import Install from "../Install";
+import Install, { useInstall } from "../Install";
 
 export default function SignIn({ error: first }) {
   const [email, setEmail] = useState("");
@@ -12,6 +12,7 @@ export default function SignIn({ error: first }) {
   const [google, setGoogle] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(first);
+  const install = useInstall();
 
   useEffect(() => {
     // The link in the email, and Google, come back on a fresh page.
@@ -58,7 +59,7 @@ export default function SignIn({ error: first }) {
             {google && <button type="button" className="of-btn" disabled={Boolean(busy)} onClick={() => run("google", "", signInWithGoogle)}>Sign in with Google</button>}
           </form>
         )}
-        <Install />
+        <Install {...install} />
       </main>
     </div>
   );
