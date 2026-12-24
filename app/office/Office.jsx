@@ -149,6 +149,8 @@ export default function Office({ me }) {
   const pick = (k) => { if (window.location.hash !== hashOf(section, k)) { stay.current = true; move(section, k); } };
   const tell = (text, undo, bad) => setSay({ text, undo, bad });
   useEffect(() => { document.title = section === "today" ? "Office dashboard" : `${NAMES[section]}, Office dashboard`; }, [section]);
+  // Settings scrolls by itself, so Page Down needs the keyboard in it.
+  useEffect(() => { if (wide && section === "setup") document.querySelector(".of-setup")?.focus({ preventScroll: true }); }, [wide, section, view.turn, Boolean(desk)]); // eslint-disable-line react-hooks/exhaustive-deps
   // On a phone the open tab slides into the middle of the row.
   useEffect(() => {
     const row = tabs.current?.firstChild; const open = row?.querySelector("[aria-current]");
@@ -201,10 +203,10 @@ export default function Office({ me }) {
   const letterOf = (f) => ({ kind: f.kind, refId: f.ref, title: f.to, to: f.to, subject: f.subject, text: f.text, failed: f.id, label: "Open it again" });
   const notices = [
     ...(main?.problem ? [{ fixed: true, title: "Buildium didn't answer at the last check", sub: `Repairs, renewals and paperwork below are from ${main.at ? clock(main.at) : "an earlier check"}. Press Refresh to try again` }] : []),
-    ...(desk?.boxes || []).filter((b) => b.state === "quiet").map((b) => ({ fixed: true, title: `${b.address} stopped checking in`, sub: `New email there isn't reaching this list. The last check was ${clock(b.seen)}`, open: ["setup"], act: "Fix it" })),
+    ...(desk?.boxes || []).filter((b) => b.state === "quiet").map((b) => ({ key: `quiet:${b.address}`, fixed: true, title: `${b.address} stopped checking in`, sub: `New email there isn't reaching this list. The last check was ${clock(b.seen)}`, open: ["setup"], act: "Fix it" })),
     ...(desk?.claude.problem ? [{ fixed: true, title: "Replies aren't being written", sub: desk.claude.problem, open: ["setup"], act: "Open Settings" }] : []),
-    ...(desk?.failed || []).map((f) => ({ fixed: true, title: /Sent mail/.test(f.problem) ? `Check whether your email to ${f.to} was sent` : `An email to ${f.to} didn't send`, sub: `"${f.subject}". ${f.problem}`, failed: f.id, openAgain: () => write(letterOf(f)), letter: letterOf(f) })),
-    ...(desk?.late || []).map((o) => ({ fixed: true, title: `Your email to ${o.to} hasn't gone out yet`, sub: `"${o.subject}". ${o.from} hasn't picked it up. If this stays here, open Settings`, open: ["setup"], act: "Open Settings", ...(o.queued ? { takeBack: undo(o.id) } : {}) })),
+    ...(desk?.failed || []).map((f) => ({ key: `failed:${f.id}`, fixed: true, title: /Sent mail/.test(f.problem) ? `Check whether your email to ${f.to} was sent` : `An email to ${f.to} didn't send`, sub: `"${f.subject}". ${f.problem}`, failed: f.id, openAgain: () => write(letterOf(f)), letter: letterOf(f) })),
+    ...(desk?.late || []).map((o) => ({ key: `late:${o.id}`, fixed: true, title: `Your email to ${o.to} hasn't gone out yet`, sub: `"${o.subject}". ${o.from} hasn't picked it up. If this stays here, open Settings`, open: ["setup"], act: "Open Settings", ...(o.queued ? { takeBack: undo(o.id) } : {}) })),
     ...(problems.mail && !problems.mail.signedOut ? [{ fixed: true, title: "Your email didn't load", sub: "Press Refresh to try again" }] : []),
     ...(feed?.missing.length || (problems.feed && !problems.feed.signedOut) ? [{ fixed: true, title: "Some of the app's messages and alerts didn't load", sub: feed ? feed.missing.join(", ") : "Press Refresh to try again" }] : []),
   ];
@@ -243,6 +245,7 @@ export default function Office({ me }) {
   const offList = (kind, ref, done) => attempt(async () => {
     await call("/api/office/log", { kind, ref, done });
     setLog((l) => (done ? [{ action: "done", kind, ref: String(ref), at: new Date().toISOString(), by: me.name || me.email }, ...l] : l.filter((e) => !(e.action === "done" && e.kind === kind && e.ref === String(ref)))));
+    if (done) tell("Taken off this year's list.", () => offList(kind, ref, false));
   });
   const finish = async (row) => {
     const res = await fetch(`/api/buildium/orders/${/^\d+$/.test(row.id) ? `WO-${row.id}` : row.id}`, {
@@ -260,6 +263,7 @@ export default function Office({ me }) {
   const sent = async (m, form, r) => {
     const key = `${m.kind}:${m.refId}`;
     setMail((had) => (had && `${had.kind}:${had.refId}` === key ? null : had)); noted(m, r); delete keep[key];
+    if (history.mailed.has(key)) shownAgain(key); // the first one closes when its date shows up
     if (m.failed) await desked({ do: "dismiss", id: m.failed }).catch(() => {}); // sent again, so the old one is settled
     if (r.already) { tell(`That same email already went to ${form.to} today, so it wasn't sent again.`); await loadDesk(); }
     else if (r.outbox) { leave(r.outbox, form.to, () => { keep[key] = { ...form, label: m.label }; shownAgain(key); }); await loadDesk(); }
@@ -321,7 +325,7 @@ export default function Office({ me }) {
   const mine = connected.find((b) => b.state === "on" && b.address === me.email.toLowerCase())?.address || connected.find((b) => b.state === "on" && b.business === "Stephen Fleming Realty")?.address;
   const from = sample ? null : mine;
   const write = (m) => setMail({ ...m, from });
-  const office = { wide, places, me, desk, keep, flying, again, from, go, write, tell, sendLetter };
+  const office = { wide, places, me, desk, keep, flying, fly, again, from, go, write, tell, sendLetter, sheet: mail && `${mail.kind}:${mail.refId}` };
   const shared = { log: history, onDone: offList, first, focus, pick };
   const letterFor = (kind) => (r) => { const m = letters[kind](r); return m && { ...m, from }; };
   const searching = find.trim().length > 1;
@@ -388,7 +392,7 @@ export default function Office({ me }) {
             : !connected.length && !desk.mail.length ? <div className="of-page"><div className="of-pagehead"><h2>Email</h2></div>{setup}</div>
               : <Email {...{ focus, first, move, pick }} onSend={reply} onAct={act} />)}
 
-          {section === "setup" && (!desk ? waiting("Settings", "your settings", "mail", null) : <div className="of-page of-setup">
+          {section === "setup" && (!desk ? waiting("Settings", "your settings", "mail", null) : <div className="of-page of-setup" tabIndex={-1}>
             <div className="of-pagehead"><h2>Settings</h2></div>
             <EmailSetup desk={desk} keep={keep} onChange={loadDesk}>
               {install.show && <section className="of-card"><h3 className="of-h3">This computer</h3><p className="of-intro">Installing it gives the dashboard its own window and a place in the Start menu.</p><Install {...install} /></section>}
@@ -454,8 +458,8 @@ export default function Office({ me }) {
 
       {(say || leaving.length > 0) && <div className="of-toast" role="status">
         <div>
-          {leaving.map((x) => <p key={x.id}><Icon name="later" size={20} /><span>Going to {x.to} in about a minute.</span> <button className="undo" onClick={x.undo}>Undo</button></p>)}
           {say && <p className={say.bad ? "bad" : undefined}><Icon name={say.bad ? "alert" : "check"} size={20} /><span>{say.text}</span> {say.undo && <button className="undo" onClick={() => { setSay(null); say.undo(); }}>Undo</button>}</p>}
+          {[...leaving].reverse().map((x) => <p key={x.id}><Icon name="later" size={20} /><span>Going to {x.to} in about a minute.</span> <button className="undo" onClick={x.undo}>Undo</button></p>)}
         </div>
         <button className="of-link shut" onClick={() => { setSay(null); setLeaving([]); }}>Close</button>
       </div>}

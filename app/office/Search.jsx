@@ -10,7 +10,7 @@ const row = (id, title, sub, more, first = null) => ({ id, first, title, sub, ha
 export default function Search({ find, desk, feed, leases, data, repairs, go, onClear }) {
   const [all, setAll] = useState({});
   const places = useMemo(() => [
-    { k: "email", label: "Email", rows: (desk?.mail || []).map((m) => row(m.id, m.from_name || m.from_email, m.summary || m.subject, [m.from_email, m.subject, m.who, (m.body || "").slice(0, 3000)])) },
+    { k: "email", label: "Email", rows: (desk?.mail || []).map((m) => row(m.id, m.from_name || m.from_email, m.summary || m.subject, [m.from_email, m.subject, m.who, (m.body || "").slice(0, 3000)], ["waiting", "ready"].includes(m.status) ? null : "handled")) },
     { k: "messages", label: "Messages", rows: (feed?.chats || []).map((c) => row(c.id, c.title, c.sub, [c.preview])) },
     { k: "renewals", label: "Lease renewals", rows: (leases || []).map((r) => row(r.id, r.who, `${r.place}${r.ends ? `. Lease ends ${shortDate(r.ends)}` : ""}`, [r.tenants.map((t) => [t.email, t.phone])])) },
     { k: "repairs", label: "Repairs", rows: (data ? repairs : []).map((r) => row(r.id, r.place || "No address", `${r.title}${r.who ? `. ${r.who}` : ""}`, [r.contractor, r.detail, r.email, r.phone])) },

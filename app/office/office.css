@@ -97,7 +97,11 @@ body:has(.of) { background: #0B3336; }
 .of.wide .of-pane { display: flex; flex-direction: column; }
 .of.wide .of-scroll, .of.wide .of-item, .of.wide .of-page { height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #B7C6C9 transparent; }
 .of.wide .of-scroll { scroll-padding: 56px 0 12px; }
+/* The line being typed stops above the bar with Send, not behind it. */
+.of.wide .of-item, .of-mail.sheet { scroll-padding-bottom: 170px; }
+.of-page:focus { outline: none; }
 .of.wide:has(.of-toast) .of-scroll { padding-bottom: 110px; }
+.of.wide:has(.of-toast p + p) .of-scroll { padding-bottom: calc(40vh + 60px); }
 .of-scroll { padding-bottom: 16px; }
 /* What's opened fills its pane, so Send always has the same place at the bottom. */
 .of-item { display: flex; flex-direction: column; }
@@ -283,7 +287,7 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 .of-mailrow .edge .soft { font-size: 15px; }
 .of-one .of-title { display: block; }
 
-/* A computer: one line each, and the buttons come up in place of the date. */
+/* A computer: one line each. */
 .of.wide .of-line .what p, .of.wide .of-list td small, .of.wide .of-alertrow .about, .of.wide .of-mailrow .about, .of.wide .of-one p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of.wide .of-list td .sent { display: flex; }
 .of.wide .of-title, .of.wide .of-name, .of.wide .of-alertrow b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -294,18 +298,13 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
   .of.wide .of-line.on .do, .of.wide .on td.act, .of.wide .of-one.on .act { display: flex; flex-basis: 100%; padding-left: 50px; }
   .of.wide .of-line.on .do { grid-area: 3 / 1 / 4 / 6; margin: 4px 0 0; padding-left: 90px; }
 }
+/* With a mouse the row itself opens it, and the pane has every button. These come
+   out for the Tab key only, so nothing moves under the mouse. */
 @media (hover: hover) {
   .of.wide .of-line .do, .of.wide .of-list td.act, .of.wide .of-one .act { position: absolute; top: 0; bottom: 0; right: 12px; opacity: 0; pointer-events: none; }
-  .of.wide .do > *, .of.wide td.act > *, .of.wide .act > * { pointer-events: auto; }
-  /* out: beside the words, which end in dots before them */
-  .of.wide .of-line:not(.on):hover .do, .of.wide .of-line.on:has(.of-later):hover .do, .of.wide tbody:not(.on):hover td.act, .of.wide .of-one:not(.on):hover .act,
-  .of.wide .of-line .do:focus-within, .of.wide .of-list td.act:focus-within, .of.wide .of-one .act:focus-within { position: relative; right: 0; opacity: 1; }
-  .of.wide .of-line:is(:hover:not(.on), .on:has(.of-later):hover, :has(.do:focus-within)) .edge, .of.wide tbody:not(.on):hover td.edge, .of.wide tr:has(td.act:focus-within) td.edge, .of.wide .of-one:is(:hover:not(.on), :has(.act:focus-within)) > .of-tag { display: none; }
-  .of.wide :is(.of-line, tbody):hover :is(.of-title, .of-name) { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  .of.wide .of-line:hover .of-title, .of.wide tbody:hover .of-name { max-width: 100%; }
-  .of.wide .of-line:is(:hover:not(.on), .on:has(.of-later):hover, :has(.do:focus-within)) .what p { grid-column: 3; }
-  /* the open one has its button in the pane, so only Later shows here */
-  .of.wide .of-line.on .acts:not(:focus-within) { position: absolute; right: 100%; opacity: 0; }
+  .of.wide .of-line .do:focus-within, .of.wide .of-list td.act:focus-within, .of.wide .of-one .act:focus-within { position: relative; right: 0; opacity: 1; pointer-events: auto; }
+  .of.wide .of-line:has(.do:focus-within) .edge, .of.wide tr:has(td.act:focus-within) td.edge, .of.wide .of-one:has(.act:focus-within) > .of-tag { display: none; }
+  .of.wide .of-line:has(.do:focus-within) .what p { grid-column: 3; }
 }
 
 .of .of-done { margin: 0 20px 14px; padding: 4px 14px !important; border-radius: 10px; background: var(--sunk); }
@@ -528,6 +527,7 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 .of-toast { position: fixed; left: 32px; bottom: 28px; z-index: 30; display: flex; align-items: center; gap: 12px; max-width: min(600px, calc(100vw - 48px)); min-height: 56px; padding: 7px 8px 7px 16px; border-radius: 12px; background: #0B3336; color: #fff; box-shadow: 0 2px 6px rgba(11, 51, 54, .3), 0 14px 40px rgba(11, 51, 54, .35); font-weight: 520; animation: of-up .18s ease-out; }
 /* it stays over the list and never covers the letter beside it */
 .of.wide .of-toast { width: calc(var(--listw) - 24px); }
+.of-toast > div { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #5E8488 transparent; }
 @keyframes of-up { from { transform: translateY(10px); opacity: 0; } }
 .of-toast > div { flex: 1; min-width: 0; }
 .of-toast p { display: flex; align-items: center; gap: 0 12px; min-height: 42px; line-height: 21px; }
@@ -577,10 +577,6 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 }
 @media (min-width: 1100px) and (max-width: 1240px) {
   .of-listhead .of-pic[data-day] { display: none; }
-  /* Beside one more button, Later would come up right under a mouse on its way to the
-     words. It's there once the row is picked, on Tab, and in the head of the pane. */
-  .of.wide .of-line:not(.on):not(:focus-within):hover .of-later { display: none; }
-  .of.wide .of-line:not(.on):not(:focus-within) .of-later { pointer-events: none; }
 }
 @media (max-width: 1240px) {
   .of-tabs a { gap: 6px; padding: 0 11px; }

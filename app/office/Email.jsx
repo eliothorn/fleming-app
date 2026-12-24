@@ -2,7 +2,7 @@
 // Email replies: what came in, the reply that's ready, and one button to send it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BLANK } from "@/lib/office/letters";
-import { Back, Chips, Head, ListHead, Mark, Panes, Pill, brief, call, clock, plural, useOffice, whole } from "./parts";
+import { Back, Chips, Head, ListHead, Mark, Panes, Pill, brief, call, clock, plural, useOffice, useSettled, useThere, whole } from "./parts";
 
 const WAITING = ["waiting", "ready"];
 const ENDED = { sending: "Sending", sent: "Sent", answered: "Answered in Gmail", done: "Handled" };
@@ -41,8 +41,8 @@ export function Letter({ m, tools, onSend, onAct, focusRef, inside }) {
   const busy = flying.includes(key) ? "send" : doing;
   // The next email opens by itself after one is sent, so a second press on the
   // same spot must not send that one too.
-  const [settled, setSettled] = useState(false);
-  useEffect(() => { here.current = true; const t = setTimeout(() => setSettled(true), 1000); return () => { here.current = false; clearTimeout(t); }; }, []);
+  const settled = useSettled();
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   useEffect(() => { setText((t) => t || m.reply || ""); }, [m.reply]);
   const n = m.notes || {};
   const isOpen = isWaiting(m);
@@ -145,8 +145,14 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
   const user = useRef(false);
   useEffect(() => {
     if (chosen && !user.current && (!wide || document.activeElement === document.body)) heading.current?.focus({ preventScroll: true });
+    // Opened from Search or a link, so its row can be far down the list.
+    if (wide && chosen && !user.current) requestAnimationFrame(() => document.getElementById(`mail-${chosen.id}`)?.scrollIntoView({ block: "nearest" }));
     user.current = false;
   }, [chosen?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useThere(place, wide ? null : chosen?.id, heading);
+  // The window got too narrow for two panes. A reply he'd started stays in view.
+  useEffect(() => { if (!wide && !chosen && held && keep[`mail:${held}`]?.trim()) move("email", first, held); }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once it's dealt with the next one opens.
   const then = async (fn) => {
