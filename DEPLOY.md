@@ -66,20 +66,32 @@ deterministic parser instead of Claude |
 ## Getting yourself an employee account
 
 The demo accounts can't sign in on the deployed site, and `@fleming.test` isn't a
-real domain so it can't receive magic links. Sign up with your own email, then
-promote it in the Supabase SQL editor:
+real domain so it can't receive magic links.
+
+A staff account follows Buildium. Your email has to be on an active staff user
+there. Ask whoever manages Buildium users to add it, wait five minutes, then sign
+in with the emailed link or code. That first sign-in makes you an employee, with
+nothing to change in Supabase.
+
+Don't make an employee by hand in the SQL editor. Every sign-in, and the check at
+6 in the morning and 6 in the evening, looks for the email among Buildium's active
+staff. An account that isn't there is turned back into an unlinked resident and
+signed out everywhere. To take staff access away, deactivate the user in Buildium.
+The dashboard, the app and residents' messages all stop for them at the next of
+those checks, normally within 12 hours. If Buildium can't be reached at that
+moment, the account is left as it is and the next check looks again.
+
+To show the other roles, use email aliases you control (e.g.
+`you+owner@gmail.com`), sign in with a magic link, then set the role in the
+Supabase SQL editor:
 
 ```sql
 update public.profiles
-set role = 'employee',
-    entity = jsonb_build_object('name', 'Your Name', 'sub', 'Leasing & Inspections'),
+set role = 'owner',
+    entity = jsonb_build_object('name', 'Your Name', 'sub', 'Portfolio Owner'),
     matched = true
-where email = 'you@example.com';
+where email = 'you+owner@gmail.com';
 ```
-
-For demoing other roles, use email aliases you control (e.g.
-`you+owner@gmail.com`) and sign in with magic links, then promote each the same
-way.
 
 ---
 

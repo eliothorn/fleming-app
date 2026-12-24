@@ -28,6 +28,7 @@ export async function GET(request, { params }) {
   if (!["employee", "vendor"].includes(me.role)) {
     return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
+  if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
   if (!isBuildiumLive()) {
     return NextResponse.json({ error: "Contact details come from Buildium, which isn't live here." }, { status: 409 });
   }

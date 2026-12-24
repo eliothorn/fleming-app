@@ -20,12 +20,11 @@
 .of [data-s="owners"] { --c: #B52B66; --ink: #7B1743; --tint: #FCE3ED; --pick: #F6D4E2; --on: #FFB4D0; }
 
 .of { --text: #14262B; --soft: #48595F; --line: #E1E9EA; --field: #9DB0B5; --sunk: #F3F7F7; --page: #E3ECEE; --band: #0F4245; --top: #0B3336;
-  --head: var(--of-head), "Segoe UI", sans-serif;
   --lift: 0 1px 2px rgba(11, 51, 54, .07), 0 6px 20px rgba(11, 51, 54, .07);
   min-height: 100vh; background: var(--page); color: var(--text); font-family: var(--of-text), "Segoe UI", sans-serif; font-size: 16px; font-weight: 450; line-height: 1.45; font-variant-numeric: normal; }
 .of *, .of *::before, .of *::after { box-sizing: border-box; }
 .of [hidden] { display: none !important; }
-.of h1, .of h2, .of h3 { font-family: var(--head); margin: 0; font-weight: 680; letter-spacing: -.008em; }
+.of h1, .of h2, .of h3 { margin: 0; font-weight: 680; letter-spacing: -.008em; }
 .of h2 { font-size: 20px; line-height: 26px; color: var(--text); }
 .of h2:focus { outline: none; }
 .of p, .of ul, .of dl, .of dd { margin: 0; }
@@ -49,7 +48,8 @@ body:has(.of) { background: #0B3336; }
 .of-top > div { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 20px; }
 .of-top :focus-visible { outline-color: #F2D576; }
 .of-logo { flex: none; width: 38px; height: 38px; border-radius: 10px; background: #0D1B33 url(/logo.png) 55% 25% / 158% no-repeat; box-shadow: 0 0 0 1px rgba(255, 255, 255, .2); }
-.of-top h1 { font-size: 20px; line-height: 1.2; white-space: nowrap; }
+.of .of-top h1, .of-gate .brand h1 { font-weight: 620; letter-spacing: -.02em; }
+.of-top h1 { font-size: 22px; line-height: 1.2; white-space: nowrap; }
 .of-top .seek { position: relative; flex: 1 1 auto; min-width: 0; max-width: 640px; margin: 0 24px; color: #48595F; }
 .of-top .seek .of-i { position: absolute; left: 14px; top: 13px; pointer-events: none; }
 .of-top .find { width: 100%; height: 44px; padding: 0 14px 0 43px; border: 0; border-radius: 10px; background: #fff; color: var(--text); font-size: 16px; font-weight: 500; appearance: none; }
@@ -100,8 +100,8 @@ body:has(.of) { background: #0B3336; }
 /* The line being typed stops above the bar with Send, not behind it. */
 .of.wide .of-item, .of-mail.sheet { scroll-padding-bottom: 170px; }
 .of-page:focus { outline: none; }
-.of.wide:has(.of-toast) .of-scroll { padding-bottom: 110px; }
-.of.wide:has(.of-toast p + p) .of-scroll { padding-bottom: calc(40vh + 60px); }
+.of.wide:has(.of-toast) .of-scroll { padding-bottom: 110px; scroll-padding-bottom: 110px; }
+.of.wide:has(.of-toast p + p) .of-scroll { padding-bottom: calc(40vh + 60px); scroll-padding-bottom: calc(40vh + 60px); }
 .of-scroll { padding-bottom: 16px; }
 /* What's opened fills its pane, so Send always has the same place at the bottom. */
 .of-item { display: flex; flex-direction: column; }
@@ -187,7 +187,7 @@ body:has(.of) { background: #0B3336; }
 /* ── Rows ──
    The same row everywhere: mark, two lines, and the date or amount at the edge.
    The buttons take the edge's place under the mouse or the keyboard. */
-.of-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 20px; border: 0; background: #fff; color: var(--text) !important; font-family: var(--head) !important; font-size: 17px !important; line-height: 24px; font-weight: 680 !important; text-align: left; letter-spacing: -.005em; }
+.of-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 20px; border: 0; background: #fff; color: var(--text) !important; font-size: 17px !important; line-height: 24px; font-weight: 680 !important; text-align: left; letter-spacing: -.005em; }
 .of-list .of-head { border-top: 1px solid var(--line); }
 .of-group + .of-group, .of-status + h3.of-head { margin-top: 12px; }
 /* closed ones stand close together, like the rows they are */
@@ -283,6 +283,8 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 .of-mailrow .mid > *, .of-alertrow .mid > * { display: block; }
 .of-mailrow .about { overflow-wrap: anywhere; }
 .of-mailrow .acct { font-size: 15px; color: var(--soft); }
+/* A long address or link breaks instead of making the page wider than the screen. */
+.of-note, .of-list td small, .of-line .what p, .of-one p, .of-mailrow .acct, .of-alertrow .about, .of-steps li, .of-ask p { overflow-wrap: anywhere; }
 .of-mailrow .mine { font-size: 15px; }
 .of-mailrow .edge .soft { font-size: 15px; }
 .of-one .of-title { display: block; }
@@ -446,10 +448,11 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
   .of-inside.two { display: grid; grid-template: auto 1fr / 304px minmax(0, 1fr); }
   .of-inside.two > .of-mail { grid-area: 1 / 2 / -1 / 3; }
   .of-inside.two > :is(.of-lead, .of-more) { grid-column: 1; padding-right: 16px; }
+  .of-inside.two > .of-mail:first-child + .of-more { padding-top: 18px; }
   .of-inside.two dl > div:not(.long) { grid-template-columns: 104px minmax(0, 1fr); gap: 8px; }
   .of-inside.two .of-more > .row > .of-btn { width: 100%; }
-  .of-item.short :is(.of-lead, .of-more) dl { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-  .of-item.short dl > div:not(.long) { grid-template-columns: 88px minmax(0, 1fr); }
+  .of-item.short :is(.of-lead, .of-more) dl { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .of-item.short dl > div:not(.long) { grid-template-columns: 108px minmax(0, 1fr); }
 }
 @container (min-width: 940px) {
   .of-item { --pad: 28px; }
@@ -546,10 +549,10 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 .of-gate main { width: 100%; max-width: 420px; overflow: hidden; border-radius: 16px; background: #fff; box-shadow: 0 20px 60px rgba(4, 24, 26, .4); padding-bottom: 22px; }
 .of-gate .brand { display: flex; align-items: center; gap: 14px; padding: 26px 30px 22px; background: var(--tint); }
 .of-gate .of-logo { width: 56px; height: 56px; border-radius: 13px; box-shadow: none; }
-.of-gate h1 { font-size: 24px; line-height: 1.2; color: var(--ink); }
+.of-gate h1 { font-size: 26px; line-height: 1.2; color: var(--ink); }
 .of-gate .brand p { color: #2C3D43; }
 .of-gate main > .late { margin: 18px 30px 0; }
-.of-gate form { display: grid; gap: 16px; padding: 24px 30px 10px; }
+.of-gate form, .of-gate .stopped { display: grid; gap: 16px; padding: 24px 30px 10px; }
 .of-gate label { display: grid; gap: 6px; font-size: 15px; font-weight: 600; }
 .of .of-gate input, .of.of-gate input { width: 100%; min-height: 48px; padding: 10px 13px; font-size: 17px; }
 .of-gate .of-btn { width: 100%; min-height: 48px; }
@@ -567,6 +570,8 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
 .of:not(.wide) .of-thread .msgs { max-height: 60vh; }
 .of:not(.wide):has(.of-toast) .of-body { padding-bottom: 300px; }
 @media (min-width: 761px) {
+  /* a row with only a title stands level with its checkbox */
+  .of-line:not(:has(.what p)) :is(.of-title, .edge) { grid-row: 1 / 3; }
   /* a tablet: the buttons are all one width, so the dates before them line up */
   .of:not(.wide) .of-line .do .of-btn { min-width: 112px; justify-content: center; }
   /* and the bands of the letter run on to the edges of the screen */
@@ -587,7 +592,7 @@ button.of-title::after, .of-name::after { content: ""; position: absolute; inset
   .of-pane, .of-mail.sheet { --pad: 16px; }
   .of-top > div { flex-wrap: wrap; gap: 0 10px; min-height: 0; padding: 6px 14px 10px; }
   .of-logo { width: 32px; height: 32px; border-radius: 8px; }
-  .of-top h1 { font-size: 18px; }
+  .of-top h1 { font-size: 20px; }
   .of-top .tools { gap: 0; margin-right: -8px; }
   .of-top .tools button { min-height: 44px; padding: 0 8px; }
   .of:not(.wide) .of-top .seek { order: 1; flex: 1 0 100%; max-width: none; margin: 4px 0 0; }

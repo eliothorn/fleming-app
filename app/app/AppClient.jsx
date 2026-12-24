@@ -39,7 +39,8 @@ function installAuthRedirect() {
 installAuthRedirect();
 
 async function jsonFetch(url, options) {
-  const res = await fetch(url, { cache: "no-store", ...options });
+  const res = await fetch(url, { cache: "no-store", ...options })
+    .catch(() => { throw new Error("Couldn't reach the app just now. Check your connection."); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
@@ -75,7 +76,13 @@ export default function AppClient() {
     return () => { alive = false; clearTimeout(t); };
   }, []);
 
-  const handleSignOut = async () => { await signOut(); router.push("/login"); router.refresh(); };
+  const toSignIn = () => { router.push("/login"); router.refresh(); };
+  // Still signed in if this failed, so stay put and let the app say so.
+  const handleSignOut = async () => {
+    const res = await signOut();
+    if (res?.error) return res;
+    toSignIn();
+  };
   const handleViewAs = async (role) => {
     const res = await viewAs(role);
     if (res.error) return;
@@ -88,7 +95,7 @@ export default function AppClient() {
   const api = {
     // The route can succeed at the ticket and fail at the photo; both come back.
     createOrder: (input) => send("/api/buildium/orders", "POST", input).then((r) => ({ order: r.order, warning: r.warning || null })),
-    updateOrder: (id, patch) => send(`/api/buildium/orders/${id}`, "PATCH", patch).then((r) => r.order),
+    updateOrder: (id, patch) => send(`/api/buildium/orders/${id}`, "PATCH", patch).then((r) => ({ order: r.order, warning: r.warning || null })),
     addInspection: (input) => send("/api/inspections", "POST", input).then((r) => r.inspection),
     createTemplate: (input) => send("/api/buildium/templates", "POST", input).then((r) => r.template),
     updateTemplate: (id, patch) => send(`/api/buildium/templates/${id}`, "PATCH", patch).then((r) => r.template),
@@ -166,6 +173,7 @@ export default function AppClient() {
       initial={data}
       api={api}
       onSignOut={handleSignOut}
+      onAccountDeleted={toSignIn}
       onViewAs={handleViewAs}
       canViewAs={!liveMode}
       onReload={load}

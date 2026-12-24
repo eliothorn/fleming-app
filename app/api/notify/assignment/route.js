@@ -8,6 +8,7 @@
 // email on file — 91 of the 719 current residents — cannot be told, and the app
 // must say so rather than implying everyone was notified.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { sendEmail, wrap, row, emailConfigured } from "@/lib/notify";
@@ -24,7 +25,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Email isn't configured, so nobody was notified." }, { status: 503 });
   }
 
-  const { orderId, vendorId } = await request.json().catch(() => ({}));
+  const { orderId, vendorId } = await bodyOf(request);
   if (!orderId) return NextResponse.json({ error: "No work order given." }, { status: 400 });
 
   const b = buildium(me);

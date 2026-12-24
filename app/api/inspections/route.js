@@ -1,6 +1,7 @@
 // Inspection records. Employees create and read; owners read only — they see
 // completed inspections for their own properties and nothing else.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { listInspections, createInspection } from "@/lib/inspections";
@@ -14,7 +15,10 @@ export async function GET(request) {
   if (!["employee", "owner"].includes(me.role)) {
     return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
-  let inspections = await listInspections();
+  if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
+  let inspections;
+  try { inspections = await listInspections(); }
+  catch (e) { return NextResponse.json({ error: e.message }, { status: 502 }); }
   // Inspections are stored by property name, so an owner's list is narrowed
   // by the names of the properties they own. The property list is cached.
   const scope = await ownerScope(me, me.role === "owner" ? await buildium(me).listProperties() : []);
@@ -28,10 +32,11 @@ export async function POST(request) {
   if (me.role !== "employee") {
     return NextResponse.json({ error: "Employees only." }, { status: 403 });
   }
-  const input = await request.json().catch(() => ({}));
+  if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
+  const input = await bodyOf(request);
   if (!input.property) {
     return NextResponse.json({ error: "An inspection needs a property." }, { status: 400 });
   }
-  const inspection = await createInspection(input, me);
-  return NextResponse.json({ inspection });
+  try { return NextResponse.json({ inspection: await createInspection(input, me) }); }
+  catch (e) { return NextResponse.json({ error: e.message }, { status: 502 }); }
 }

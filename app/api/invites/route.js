@@ -7,6 +7,7 @@
 // Employee only, and deliberately not reachable by a resident, an owner or a
 // vendor: this endpoint lists every resident's email address in the portfolio.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { isBuildiumLive, isResidentRolloutEnabled } from "@/lib/env";
 import { residentRoster } from "@/lib/residents";
@@ -28,6 +29,7 @@ async function employee(request) {
   if (me.role !== "employee") {
     return { error: NextResponse.json({ error: "Only the office can send invitations." }, { status: 403 }) };
   }
+  if (me.demo) return { error: NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 }) };
   return { me };
 }
 
@@ -90,7 +92,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "The resident list comes from Buildium, which isn't live on this deployment." }, { status: 409 });
   }
 
-  const body = await request.json().catch(() => ({}));
+  const body = await bodyOf(request);
 
   // Nothing leaves the building until the broker has said yes. Enforced here
   // rather than by hiding the button, because a hidden button is not a control.

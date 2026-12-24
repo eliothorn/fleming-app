@@ -4,6 +4,7 @@
 // never says who the subscription belongs to, so one account cannot register a
 // device against another.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { saveSubscription, saveNativeToken, removeSubscription, countSubscriptions, pushConfigured } from "@/lib/push";
 import { apnsConfigured } from "@/lib/apns";
@@ -28,7 +29,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Notifications aren't set up on the server yet." }, { status: 503 });
   }
 
-  const body = await request.json().catch(() => ({}));
+  const body = await bodyOf(request);
   // Two shapes: a web push subscription from a browser, or an APNs/FCM token
   // from the App Store build.
   const res = body.nativeToken

@@ -13,18 +13,21 @@
 // code expires with the link, so an 8-digit code cannot usefully be guessed.
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getAnonSupabase } from "@/lib/auth/supabase";
 import { supaSessionFromAccessToken } from "@/lib/auth/supabaseBackend";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
+// The first sign-in reads Buildium's people, which can take a while.
+export const maxDuration = 60;
 
 export async function POST(request) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: "Code sign-in needs Supabase configured." }, { status: 400 });
   }
-  const body = await request.json().catch(() => ({}));
+  const body = await bodyOf(request);
   const email = String(body.email || "").trim().toLowerCase();
   const code = String(body.code || "").replace(/\D/g, "");
   if (!email || code.length < 6) {

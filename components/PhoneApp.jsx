@@ -1,8 +1,9 @@
 "use client";
 import { useState, useEffect, useRef, useCallback, createContext, useContext } from "react";
 import Icon from "@/components/ui/Icon";
-import PhotoCapture, { StoredPhoto } from "@/components/ui/PhotoCapture";
+import PhotoCapture, { StoredPhoto, shrink } from "@/components/ui/PhotoCapture";
 import { onAndroidBack, minimizeNativeApp, attachNativePushHandlers } from "@/lib/native";
+import { officeDate } from "@/lib/buildium/renewals";
 
 // Live Buildium data that deep children need without threading props through
 // every screen: the real vendor roster (100+, vs the 5-company demo list) and
@@ -358,7 +359,7 @@ function EmployeeHome({me,orders,onNav,onOrder,onMessage,role,setRole}) {
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,padding:"0 16px 20px"}}>
         {[
-          {icon:"wrench",label:"New work order",sub:"Log maintenance",cb:()=>onNav("orders")},
+          {icon:"wrench",label:"New work order",sub:"Log maintenance",cb:()=>onNav("neworder")},
           {icon:"clipboard",label:"Inspections",sub:"Reports & photos",cb:()=>onNav("inspections")},
           {icon:"pin",label:"Map",sub:"Where the work is",cb:()=>onNav("map")},
           {icon:"users",label:"Message everyone",sub:"Or pick who gets it",cb:()=>onMessage({announce:true})},
@@ -453,7 +454,7 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,onMessage,submissio
           <div>
             <div style={{fontSize:13,fontWeight:700,color:C.pending.text,marginBottom:3}}>We're still linking your account</div>
             <div style={{fontSize:12,color:C.pending.text,opacity:.9,lineHeight:1.5}}>
-              We couldn't match <b>{me?.email||"your email"}</b> to a unit yet. Your property manager can link it — until then you can still send a request below and we'll route it.
+              We couldn&apos;t match <b>{me?.email||"your email"}</b> to a home yet. Message the office, or <CallOffice label="call them" />, and they can link it. Until then, please call them about any repair.
             </div>
           </div>
         </div>
@@ -526,7 +527,7 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,onMessage,submissio
             <div style={{fontSize:12,color:"rgba(255,255,255,0.75)"}}>
               {/* Plain text, not a tel: link — the whole card is already a tap
                   target for the request form, and a link inside would fire both. */}
-              {submissionsReachOffice ? "Send a maintenance request to your property manager" : `Log a request here — for anything urgent, call ${OFFICE_PHONE}`}
+              {me?.entity?.leaseId==null ? `Until your account is linked, call ${OFFICE_PHONE}` : submissionsReachOffice ? "Send a maintenance request to your property manager" : `Log a request here — for anything urgent, call ${OFFICE_PHONE}`}
             </div>
           </div>
           <Icon name="caretRight" size={18} style={{color:"rgba(255,255,255,0.6)"}} />
@@ -538,7 +539,15 @@ function ResidentHome({me,api,orders,onOrder,onCreated,onNav,onMessage,submissio
 }
 
 // ── OWNER HOME ────────────────────────────────────────────────────────────────
-function OwnerHome({me,inspections=[],balances=[],properties=[],balancesEnabled=true,role,setRole}) {
+// In place of "none yet" when a list couldn't be read, because the records are
+// still there.
+const CouldNotLoad = ({what}) => (
+  <div style={{background:C.pending.bg,border:`1px solid ${C.pending.border}`,borderRadius:12,padding:"12px 14px",fontSize:12,color:C.pending.text,lineHeight:1.5}}>
+    Couldn't load {what} just now. Close the app completely and open it again.
+  </div>
+);
+
+function OwnerHome({me,inspections=[],inspectionsUnread,balances=[],properties=[],balancesEnabled=true,role,setRole}) {
   // Previously these defaulted to the seeded demo portfolio and fell back to it
   // whenever the real list was empty, so an owner with nothing yet was shown
   // three invented buildings and their invented revenue as if they owned them.
@@ -623,7 +632,8 @@ function OwnerHome({me,inspections=[],balances=[],properties=[],balancesEnabled=
         <span style={{fontSize:11,color:C.faint}}>View only</span>
       </div>
       <div style={{display:"flex",flexDirection:"column",gap:10,padding:"0 16px"}}>
-        {inspections.length===0&&(
+        {inspectionsUnread&&<CouldNotLoad what="the inspections" />}
+        {!inspectionsUnread&&inspections.length===0&&(
           <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:"16px",textAlign:"center"}}>
             <div style={{fontSize:12.5,fontWeight:600,color:C.text,marginBottom:3}}>No inspections yet</div>
             <div style={{fontSize:11.5,color:C.faint,lineHeight:1.5}}>Completed reports will appear here once Stephen Fleming Realty files one.</div>
@@ -641,12 +651,12 @@ function OwnerHome({me,inspections=[],balances=[],properties=[],balancesEnabled=
             <div style={{display:"flex",gap:6}}>
               <div style={{flex:1,padding:"7px 10px",borderRadius:8,background:"#FAF8F4",border:`1px solid ${C.border}`}}>
                 <div style={{fontSize:9,color:C.faint,fontWeight:600,textTransform:"uppercase",letterSpacing:".05em",marginBottom:2}}>Completed</div>
-                <div style={{fontSize:12,fontWeight:700,color:C.text}}>{ins.date}</div>
+                <div style={{fontSize:12,fontWeight:700,color:C.text}}>{fmtDate(ins.date)}</div>
                 <div style={{fontSize:10,color:C.done.text,fontWeight:600,marginTop:1}}>{ins.passed} passed · {ins.failed} flagged</div>
               </div>
               <div style={{flex:1,padding:"7px 10px",borderRadius:8,background:"#FAF8F4",border:`1px solid ${C.border}`}}>
                 <div style={{fontSize:9,color:C.faint,fontWeight:600,textTransform:"uppercase",letterSpacing:".05em",marginBottom:2}}>Next scheduled</div>
-                <div style={{fontSize:12,fontWeight:700,color:C.text}}>{ins.nextDate}</div>
+                <div style={{fontSize:12,fontWeight:700,color:C.text}}>{fmtDate(ins.nextDate)}</div>
                 <div style={{fontSize:10,color:C.faint,marginTop:1}}>Managed by Fleming</div>
               </div>
             </div>
@@ -696,13 +706,17 @@ function OwnerHome({me,inspections=[],balances=[],properties=[],balancesEnabled=
 }
 
 // ── ORDERS LIST ───────────────────────────────────────────────────────────────
-function OrdersScreen({me,orders,onOrder,onNav,onNewOrder,onInspection,role,setRole}) {
-  const [filter,setFilter]=useState("all");
-  const [q,setQ]=useState("");
+function OrdersScreen({me,orders,filter,setFilter,q,setQ,scrollRef,onOrder,onNav,onNewOrder,onInspection,role,setRole}) {
+  // Back from a job, the list opens where it was left.
+  const box=useRef(null);
+  useEffect(()=>{ box.current.scrollTop=scrollRef.current; },[scrollRef]);
   // The server already scopes orders to this user's role/identity (by Buildium
   // tenant id for residents). Re-filtering by name here would drop correctly
   // scoped orders whose requestor name differs from the tenant record.
   const scoped=orders;
+  // The server sends every open job but only the newest 75 finished ones, and
+  // the search only looks through what was sent. A resident's are never cut.
+  const capped=role!=="resident"&&scoped.filter(o=>o.status==="done").length>=75;
   const needle=q.trim().toLowerCase();
   const visible=needle
     ? scoped.filter(o=>[o.id,o.title,o.address,o.unit,o.category,o.residentName].filter(Boolean).join(" ").toLowerCase().includes(needle))
@@ -711,14 +725,16 @@ function OrdersScreen({me,orders,onOrder,onNav,onNewOrder,onInspection,role,setR
   const filtered=filter==="all"?visible:visible.filter(o=>o.status===filter);
   const sections=[{key:"urgent",label:"Urgent"},{key:"pending",label:"Open"},{key:"scheduled",label:"Scheduled"},{key:"review",label:"Awaiting review"},{key:"done",label:"Completed"}];
   return (
-    <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
+    <div ref={box} onScroll={e=>{scrollRef.current=e.currentTarget.scrollTop;}} style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
       <AppHeader role={role} setRole={setRole} />
       <div style={{background:"#fff",padding:"14px 20px 12px",borderBottom:`1px solid ${C.border}`}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
           <span className="fl-tap" onClick={()=>onNav("home")} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer"}}>← Home</span>
           <span style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Work Orders</span>
-          {role!=="owner"&&<button onClick={onNewOrder} style={{background:C.primary,color:"#fff",fontSize:12,fontWeight:700,padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>+ New</button>}
+          {/* The server takes new work orders from staff and residents only. */}
+          {["employee","resident"].includes(role)&&<button onClick={onNewOrder} style={{background:C.primary,color:"#fff",fontSize:12,fontWeight:700,padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>+ New</button>}
           {role==="owner"&&<span style={{fontSize:12,color:C.faint}}>View only</span>}
+          {!["employee","resident","owner"].includes(role)&&<span style={{width:52}} />}
         </div>
         <div style={{display:"flex",alignItems:"center",gap:8,background:"#FAF8F4",border:`1px solid ${C.border}`,borderRadius:12,padding:"10px 13px"}}>
           <Icon name="search" size={16} style={{color:C.faint}} />
@@ -779,7 +795,7 @@ function OrdersScreen({me,orders,onOrder,onNav,onNewOrder,onInspection,role,setR
             </div>
             <div style={{fontSize:12.5,color:C.muted,lineHeight:1.5,maxWidth:250,margin:"0 auto"}}>
               {needle
-                ? <>Nothing matches “{q.trim()}”{filter!=="all"&&<> in <b>{SM[filter]?.label||filter}</b></>}. Try an address, unit, resident name, or WO number.</>
+                ? <>Nothing matches “{q.trim()}”{filter!=="all"&&<> in <b>{SM[filter]?.label||filter}</b></>}. Try an address, unit, resident name, or WO number.{capped&&` Older finished jobs aren't searched here.${role==="employee"?" Look for those in Buildium.":""}`}</>
                 : filter!=="all"
                 ? <>No orders with status <b>{SM[filter]?.label||filter}</b> right now.</>
                 : role==="resident"
@@ -795,7 +811,7 @@ function OrdersScreen({me,orders,onOrder,onNav,onNewOrder,onInspection,role,setR
         {filtered.length>0&&role!=="resident"&&(
           <div style={{textAlign:"center",fontSize:11,color:C.faint,padding:"6px 0 2px",lineHeight:1.5}}>
             Showing {filtered.length} of {scoped.length} work order{scoped.length===1?"":"s"}
-            {scoped.length>=75&&<><br/>Newest 75 from Buildium — search to find older ones</>}
+            {capped&&<><br/>Older finished jobs aren&apos;t shown here.{role==="employee"&&" Look for those in Buildium."}</>}
           </div>
         )}
       </div>
@@ -848,7 +864,7 @@ function OrderChat({order,role,vendor,onMessage}) {
 }
 
 // ── DETAIL ────────────────────────────────────────────────────────────────────
-function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMessage,role,setRole}) {
+function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,backLabel,onAssign,onMessage,role,setRole}) {
   const {vendors=[],syncs=true,notificationsEnabled=true,vendorVisible=true,assignsInBuildium=true}=useLive();
   const [notified,setNotified]=useState(false);
   const [ownerNotified,setOwnerNotified]=useState(false);
@@ -891,9 +907,13 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMe
   };
   // At least one photo and a written note; both are what the office signs off on.
   const canComplete=photoAdded.length>0&&completionNote.trim().length>0;
-  const vendorComplete=()=>{
-    apply({status:"review",vendorCompleted:true,completionNote,photoAdded});
+  const vendorComplete=async()=>{
     setShowComplete(false);
+    const res=await apply({status:"review",vendorCompleted:true,completionNote,photoAdded});
+    // If nothing was stored the job is still open, so put the form back as it
+    // was filled in. Once some of it is in, the job is in review and this is
+    // never drawn.
+    if(res?.warning) setShowComplete(true);
   };
   const employeeClose=()=>{apply({status:"done"});if(notificationsEnabled){setOwnerNotified(true);setCompletionNotified(true);}};
   return (
@@ -906,7 +926,7 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMe
       )}
       <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
-          <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer"}}>← Orders</span>
+          <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer"}}>← {backLabel}</span>
           <Badge status={cur?.status||order.status} />
         </div>
         <div style={{fontSize:10,fontWeight:600,color:C.faint,letterSpacing:".04em",marginBottom:4}}>{order.id} · {order.category}</div>
@@ -1031,12 +1051,12 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMe
                   <VendorAvatar v={vendor} size={34} />
                   <div><div style={{fontSize:13,fontWeight:600,color:C.text}}>{vendor.name}</div><div style={{fontSize:11,color:C.faint}}>{vendor.specialty}</div></div>
                 </div>
-                {role==="employee"&&<button onClick={()=>onAssign(order)} style={{background:C.primaryLight,color:C.primary,fontSize:12,fontWeight:700,padding:"7px 14px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>Change</button>}
+                {role==="employee"&&<button onClick={()=>onAssign(cur)} style={{background:C.primaryLight,color:C.primary,fontSize:12,fontWeight:700,padding:"7px 14px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>Change</button>}
               </div>
             </div>
           ):(
             role==="employee"
-              ?<button onClick={()=>onAssign(order)} style={{width:"100%",background:C.primary,color:"#fff",fontSize:13,fontWeight:700,padding:"12px",borderRadius:12,border:"none",cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 10px rgba(13,27,51,0.28)"}}>+ Assign a vendor</button>
+              ?<button onClick={()=>onAssign(cur)} style={{width:"100%",background:C.primary,color:"#fff",fontSize:13,fontWeight:700,padding:"12px",borderRadius:12,border:"none",cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 10px rgba(13,27,51,0.28)"}}>+ Assign a vendor</button>
               :<div style={{fontSize:13,color:C.muted}}>Not yet assigned</div>
           )}
         </div>
@@ -1167,6 +1187,16 @@ function DetailScreen({order,orders,setOrders,onUpdateOrder,onBack,onAssign,onMe
   );
 }
 
+// Goes back by itself after a confirmation has been read, unless the person has
+// already left: a timer that outlived its screen pulled them out of wherever
+// they had gone next. The screen can also close before the timer is even set,
+// while a request is still out.
+function useLeaveTimer(onBack) {
+  const timer=useRef(null), open=useRef(false);
+  useEffect(()=>{ open.current=true; return ()=>{ open.current=false; clearTimeout(timer.current); }; },[]);
+  return (ms)=>{ if(open.current) timer.current=setTimeout(()=>onBack(),ms); };
+}
+
 // ── ASSIGN VENDOR ─────────────────────────────────────────────────────────────
 function AssignScreen({order,orders,setOrders,onUpdateOrder,onBack,role,setRole}) {
   // assignsInBuildium is deliberately NOT the same flag as `syncs`. Submitting a
@@ -1190,6 +1220,7 @@ function AssignScreen({order,orders,setOrders,onUpdateOrder,onBack,role,setRole}
   const [notifyState,setNotifyState]=useState(null); // null | "sending" | {ok,residentReached,error}
   const [saveError,setSaveError]=useState("");
   const [saving,setSaving]=useState(false);
+  const leave=useLeaveTimer(onBack);
   const confirm=async()=>{
     if(saving) return;
     setSaveError("");
@@ -1213,7 +1244,7 @@ function AssignScreen({order,orders,setOrders,onUpdateOrder,onBack,role,setRole}
       const j=await r.json().catch(()=>({}));
       setNotifyState(r.ok?{ok:true,residentReached:Boolean(j.residentReached)}:{ok:false,error:j.error||`Couldn't send (${r.status})`});
     }catch(e){ setNotifyState({ok:false,error:e.message}); }
-    setTimeout(()=>onBack(),4200);
+    leave(4200);
   };
   return (
     <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
@@ -1221,7 +1252,7 @@ function AssignScreen({order,orders,setOrders,onUpdateOrder,onBack,role,setRole}
       <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
         <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:8}}>← Back</span>
         <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Assign vendor</div>
-        <div style={{fontSize:12.5,color:C.muted,marginTop:2}}>{order.title} · {order.unit}</div>
+        <div style={{fontSize:12.5,color:C.muted,marginTop:2,overflowWrap:"anywhere"}}>{order.title} · {order.unit}</div>
       </div>
       {/* Real rosters run to 100+ vendors, so this needs a filter to be usable. */}
       <div style={{padding:"12px 16px 0"}}>
@@ -1316,7 +1347,8 @@ const whenShort = (iso) => {
   return d.toLocaleDateString("en-US",{month:"short",day:"numeric"});
 };
 const dayLabel = (iso) => {
-  const d=new Date(iso), n=new Date(), y=new Date(n-864e5);
+  const d=new Date(iso), n=new Date(), y=new Date(n);
+  y.setDate(y.getDate()-1); // not 24 hours: the day the clocks change is 23 or 25
   return sameDay(d,n)?"Today":sameDay(d,y)?"Yesterday":d.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"});
 };
 
@@ -1402,11 +1434,11 @@ function NotifyNudge() {
     let alive=true;
     (async()=>{
       try{
-        const {pushState}=await import("@/lib/pushClient");
-        const st=pushState();
-        if(!["off","native"].includes(st)) return;
+        const {pushState,offOnThisDevice}=await import("@/lib/pushClient");
+        const st=pushState(),off=await offOnThisDevice();
+        if(!["off","native"].includes(st)||off==="chosen") return;
         const j=await (await fetch("/api/push/subscribe")).json();
-        if(alive&&j.configured&&!j.devices&&(st==="off"||j.iphoneReady)) setShow(true);
+        if(alive&&j.configured&&(!j.devices||off)&&(st==="off"||j.iphoneReady)) setShow(true);
       }catch{}
     })();
     return ()=>{alive=false;};
@@ -1910,7 +1942,7 @@ function JobHistory({order,role,onBack,onAsk}) {
         {rows&&!rows.length&&!error&&<div style={{fontSize:12.5,color:C.faint,textAlign:"center",padding:"20px 0"}}>Nothing has been written on this job yet.</div>}
         {(rows||[]).map(m=>(
           <div key={m.id} style={{alignSelf:m.fromOffice?"flex-start":"flex-end",maxWidth:"86%"}}>
-            <div style={{fontSize:10.5,color:C.faint,marginBottom:3,textAlign:m.fromOffice?"left":"right"}}>{m.author}{m.at?` · ${String(m.at).slice(0,10)}`:""}</div>
+            <div style={{fontSize:10.5,color:C.faint,marginBottom:3,textAlign:m.fromOffice?"left":"right"}}>{m.author}{m.at?` · ${fmtDate(officeDate(m.at))}`:""}</div>
             <div style={{background:m.system?C.sunken:(m.fromOffice?"#fff":C.primary),color:m.system?C.muted:(m.fromOffice?C.text:"#fff"),border:m.fromOffice?`1px solid ${C.border}`:"none",borderRadius:14,padding:"10px 13px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontStyle:m.system?"italic":"normal"}}>{m.body}</div>
           </div>
         ))}
@@ -1959,10 +1991,11 @@ function AvatarEditor({initial, color}) {
     if(!file) return;
     setError(""); setPreview(URL.createObjectURL(file)); setBusy(true);
     try{
-      const body = new FormData(); body.append("file", file);
+      const body = new FormData(); body.append("file", await shrink(file));
       const res = await fetch("/api/profile/avatar",{method:"POST",body});
       const json = await res.json().catch(()=>({}));
-      if(!res.ok) throw new Error(json.error||"Upload failed.");
+      // The host turns away anything over 4.5MB itself, with no message of ours.
+      if(!res.ok) throw new Error(json.error||(res.status===413?"That photo is too large. Please choose a smaller one.":"Upload failed."));
       bumpAvatar?.(); setHasPic(true); setPreview(null);
     }catch(err){ setError(err.message||"Upload failed."); setPreview(null); }
     setBusy(false);
@@ -2046,7 +2079,7 @@ function OwnerBalanceBlock({balance}) {
   const {held=0,reserve=0,available=0,asOf,properties=0,accounts=[],reserveCountedOn=0}=balance;
   const negative = available < 0;
   return (
-    <div style={{margin:"12px 16px 0",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden",boxShadow:C.shadowSm}}>
+    <div style={{margin:"12px 16px 0",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden",boxShadow:C.shadowSm,flexShrink:0}}>
       <div style={{padding:"16px 16px 14px",background:negative?C.pending.bg:C.goldSoft,borderBottom:`1px solid ${C.border}`}}>
         <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:negative?C.pending.text:C.goldDeep,marginBottom:6}}>
           Available to draw
@@ -2107,15 +2140,17 @@ const BalanceRow = ({label,value,bold,muted,small}) => (
 function NotificationSetting() {
   const [state,setState]=useState(null);   // null while we work out what this device can do
   const [devices,setDevices]=useState(0);
+  const [offHere,setOffHere]=useState("");   // turned off on this device, though others may be on
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
   useEffect(()=>{
     let alive=true;
     (async()=>{
-      const {pushState}=await import("@/lib/pushClient");
+      const mod=await import("@/lib/pushClient");
+      const off=await mod.offOnThisDevice();
       if(!alive) return;
-      setState(pushState());
+      setState(mod.pushState()); setOffHere(off);
       try{
         const r=await fetch("/api/push/subscribe");
         const j=await r.json().catch(()=>({}));
@@ -2125,20 +2160,21 @@ function NotificationSetting() {
     return ()=>{alive=false;};
   },[]);
 
+  const on = devices>0 && !offHere && (state==="on"||state==="native");
   const toggle=async()=>{
     if(busy) return;
     setBusy(true); setError("");
     const mod=await import("@/lib/pushClient");
-    const res = devices>0 ? await mod.disablePush() : await mod.enablePush();
+    const res = on ? await mod.disablePush() : await mod.enablePush();
     if(res?.error) setError(res.error);
-    else setDevices(devices>0 ? 0 : (res.devices||1));
-    setState(mod.pushState());
+    else setDevices(on ? 0 : (res.devices||1));
+    const off=await mod.offOnThisDevice();
+    setState(mod.pushState()); setOffHere(off);
     setBusy(false);
   };
 
   if(state===null||state==="hidden") return null;
 
-  const on = devices>0 && (state==="on"||state==="native");
   const blocked = state==="blocked";
   const needsInstall = state==="needs-install";
   const unsupported = state==="unsupported";
@@ -2185,7 +2221,7 @@ function NotificationSetting() {
   );
 }
 
-function ProfileScreen({me,role,setRole,onNav,onSignOut,canViewAs,ownerBalance}) {
+function ProfileScreen({me,role,setRole,onNav,onSignOut,onAccountDeleted,canViewAs,ownerBalance}) {
   const p=ROLES[role];
   const displayName = me?.entity?.name || p.name;
   const displaySub = me?.entity?.sub || (me?.entity?.unit ? `${me.entity.unit}${me.entity.address&&me.entity.address!=="—"?` · ${me.entity.address}`:""}` : p.sub);
@@ -2263,12 +2299,12 @@ function ProfileScreen({me,role,setRole,onNav,onSignOut,canViewAs,ownerBalance})
       )}
       <div style={{margin:"12px 16px 0",padding:"14px 16px",background:"#fff",borderRadius:16,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,boxShadow:"0 1px 2px rgba(16,24,40,0.04), 0 2px 8px rgba(16,24,40,0.04)"}}>
         <div style={{width:36,height:36,borderRadius:10,background:C.primaryLight,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="building" size={18} style={{color:C.primary}} /></div>
-        <div><div style={{fontSize:13,fontWeight:700,color:C.text}}>Stephen Fleming Realty</div><div style={{fontSize:11.5,color:C.faint}}>678 units · Mechanicsburg, PA</div></div>
+        <div><div style={{fontSize:13,fontWeight:700,color:C.text}}>Stephen Fleming Realty</div><div style={{fontSize:11.5,color:C.faint}}>Mechanicsburg, PA</div></div>
       </div>
       <div style={{margin:"12px 16px 0"}}>
         <button onClick={onSignOut} style={{width:"100%",background:"#fff",color:C.urgent.text,fontSize:13.5,fontWeight:700,padding:"13px",borderRadius:14,border:`1px solid ${C.urgent.border}`,cursor:"pointer",fontFamily:"inherit"}}>Sign out</button>
       </div>
-      <DeleteAccount onDone={onSignOut} />
+      <DeleteAccount onDone={onAccountDeleted} />
     </div>
   );
 }
@@ -2440,7 +2476,7 @@ function InspectionsScreen({onBack,onNewInspection,role,setRole}) {
         <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
           <span className="fl-tap" onClick={()=>setOpen(null)} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:8}}>← Inspections</span>
           <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>{d?.property||"Inspection"}</div>
-          <div style={{fontSize:12.5,color:C.muted,marginTop:2}}>{[d?.scope,d?.date,d?.by].filter(Boolean).join(" · ")}</div>
+          <div style={{fontSize:12.5,color:C.muted,marginTop:2}}>{[d?.scope,d?.date&&fmtDate(d.date),d?.by].filter(Boolean).join(" · ")}</div>
         </div>
 
         {detail==="loading"&&<div style={{padding:"28px",textAlign:"center",fontSize:12.5,color:C.muted}}>Loading report…</div>}
@@ -2465,7 +2501,7 @@ function InspectionsScreen({onBack,onNewInspection,role,setRole}) {
             {d.nextDate&&(
               <div style={{padding:"11px 13px",borderRadius:12,background:C.scheduled.bg,border:`1px solid ${C.scheduled.border}`,display:"flex",alignItems:"center",gap:9}}>
                 <Icon name="calendar" size={16} style={{color:C.scheduled.text}} />
-                <span style={{fontSize:12,color:C.scheduled.text,fontWeight:600}}>Next inspection {d.nextDate}</span>
+                <span style={{fontSize:12,color:C.scheduled.text,fontWeight:600}}>Next inspection {fmtDate(d.nextDate)}</span>
               </div>
             )}
 
@@ -2568,18 +2604,33 @@ function InspectionsScreen({onBack,onNewInspection,role,setRole}) {
 // gone. Checklists now come from the database via /api/buildium/templates, and
 // completed reports from the inspections table — both real, both durable.
 
-function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,onInspectionDone,role,setRole}) {
+function InspectionScreen({draft,onBack,backLabel,templates=[],templatesUnread,properties=[],onManageTemplates,onInspectionDone,onDone,role,setRole}) {
   // Every completed report used to be filed against a hardcoded "330 Pine Ave"
   // — an address that does not exist in this portfolio. A real inspection has
   // to name the real property it was carried out at, so it is chosen here and
   // required before the report can be submitted.
-  const [property, setProperty] = useState("");
-  const [templateId, setTemplateId] = useState(templates[0]?.id);
-  const [checks, setChecks] = useState({});
-  const [notes, setNotes] = useState({});
-  const [photos, setPhotos] = useState({});
-  const [nextDate, setNextDate] = useState("");
+  //
+  // `draft` is this form as it was last left. It outlives the screen, so going to
+  // the templates or another tab and back doesn't lose the answers.
+  const kept = draft.current;
+  const [property, setProperty] = useState(kept.property||"");
+  const [templateId, setTemplateId] = useState(templates.some(t=>t.id===kept.templateId)?kept.templateId:templates[0]?.id);
+  const [checks, setChecks] = useState(kept.checks||{});
+  const [notes, setNotes] = useState(kept.notes||{});
+  const [photos, setPhotos] = useState(kept.photos||{});
+  const [nextDate, setNextDate] = useState(kept.nextDate||"");
   const [submitted, setSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState("");
+  // One id for this form, however many times it is sent. A first try can save
+  // and lose only its answer, and the server knows the second by its id. Starting the
+  // checklist over is a new report, so it takes a new one.
+  const [reportId, setReportId] = useState(()=>kept.reportId||newId());
+  // Not while it is being sent: a form opened then would carry this one's id, and
+  // sending it would replace this report with the next one.
+  const form = {property,templateId,checks,notes,photos,nextDate,reportId};
+  useEffect(()=>{ draft.current = submitted||saving?{busy:reportId}:form; });
+  useEffect(()=>()=>{ if(draft.current.busy) draft.current={}; },[draft]);
 
   const template = templates.find(t=>t.id===templateId) || templates[0];
   const items = template?.items || [];
@@ -2588,16 +2639,25 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
   const toggle = (id, val) => setChecks(prev => ({...prev, [id]: val}));
   const categories = [...new Set(items.map(i=>i.category))];
   const total = items.length;
-  const done = Object.keys(checks).filter(k=>checks[k]!==undefined).length;
-  const fails = Object.keys(checks).filter(k=>checks[k]==="fail").length;
+  // Counted over the checklist, not the answers: an item can be taken off the
+  // template while this form is half filled.
+  const done = items.filter(i=>checks[i.id]).length;
+  const fails = items.filter(i=>checks[i.id]==="fail").length;
   const pct = total ? Math.round((done/total)*100) : 0;
-  const canSubmit = done>0 && !!nextDate && !!property;
+  const today = new Date().toLocaleDateString("en-CA");
+  const passedDate = !!nextDate && nextDate < today;
+  const canSubmit = done>0 && !!nextDate && !passedDate && !!property;
 
-  const submit = () => {
-    if (!canSubmit) return;
+  const submit = async () => {
+    if (!canSubmit || saving) return;
+    setFailed("");
+    setSaving(true);
     // Send the whole checklist, not just a tally — which item failed, the
-    // inspector's note and its photo are the substance of the report.
-    onInspectionDone && onInspectionDone({
+    // inspector's note and its photo are the substance of the report. Wait for
+    // the server before leaving the form: closing it first threw the whole
+    // checklist away when the save failed.
+    const res = await onInspectionDone({
+      id: reportId,
       property,
       scope: template?.name || "Inspection",
       passed: done - fails,
@@ -2613,7 +2673,9 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
           note: notes[it.id] || null,
           photoPath: photos[it.id] || null,
         })),
-    });
+    }, form);
+    setSaving(false);
+    if (res && res.ok === false) { setFailed(res.error || "Please try again."); return; }
     setSubmitted(true);
   };
 
@@ -2628,15 +2690,15 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
         </div>
         {fails > 0 && (
           <div style={{background:C.urgent.bg,border:`1px solid ${C.urgent.border}`,borderRadius:12,padding:"12px 16px",width:"100%",textAlign:"center"}}>
-            <div style={{fontSize:13,fontWeight:700,color:C.urgent.text}}>{fails} item{fails>1?"s":""} need attention</div>
-            <div style={{fontSize:11.5,color:C.urgent.text,opacity:.8,marginTop:3}}>Raise a work order for each of these — the report doesn&apos;t create them.</div>
+            <div style={{fontSize:13,fontWeight:700,color:C.urgent.text}}>{fails} item{fails>1?"s":""} need{fails>1?"":"s"} attention</div>
+            <div style={{fontSize:11.5,color:C.urgent.text,opacity:.8,marginTop:3}}>Raise a work order for each of these. The report doesn&apos;t create them.</div>
           </div>
         )}
         <div style={{background:C.done.bg,border:`1px solid ${C.done.border}`,borderRadius:12,padding:"12px 16px",width:"100%",textAlign:"center"}}>
           <div style={{fontSize:13,fontWeight:700,color:C.done.text}}>Ready to send to the owner</div>
-          <div style={{fontSize:11.5,color:C.done.text,opacity:.85,marginTop:3}}>Next inspection scheduled for {nextDate}</div>
+          <div style={{fontSize:11.5,color:C.done.text,opacity:.85,marginTop:3}}>Next inspection scheduled for {fmtDate(nextDate)}</div>
         </div>
-        <button onClick={onBack} style={{width:"100%",background:C.primary,color:"#fff",fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 10px rgba(13,27,51,0.28)",marginTop:8}}>Back to orders</button>
+        <button onClick={onDone} style={{width:"100%",background:C.primary,color:"#fff",fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 10px rgba(13,27,51,0.28)",marginTop:8}}>See all inspections</button>
       </div>
     </div>
   );
@@ -2645,7 +2707,7 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
     <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column"}}>
       <AppHeader role={role} setRole={setRole} />
       <div style={{background:"#fff",padding:"14px 20px 16px",borderBottom:`1px solid ${C.border}`}}>
-        <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:8}}>← Orders</span>
+        <span className="fl-tap" onClick={onBack} style={{fontSize:13,color:C.primary,fontWeight:600,cursor:"pointer",display:"block",marginBottom:8}}>← {backLabel}</span>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
           <div>
             <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>Unit Inspection</div>
@@ -2681,9 +2743,10 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
           <span style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint}}>Checklist template</span>
           <span onClick={onManageTemplates} style={{fontSize:11.5,fontWeight:700,color:C.primary,cursor:"pointer"}}>Manage templates →</span>
         </div>
+        {templatesUnread&&<CouldNotLoad what="the checklists" />}
         <div style={{display:"flex",gap:8}}>
           {templates.map(t=>(
-            <div key={t.id} onClick={()=>{setTemplateId(t.id);setChecks({});setNotes({});setPhotos({});}} style={{flex:1,padding:"10px 12px",borderRadius:12,cursor:"pointer",border:templateId===t.id?`2px solid ${C.primary}`:`1px solid ${C.border}`,background:templateId===t.id?C.primaryLight:"#fff",boxShadow:templateId===t.id?"0 0 0 3px rgba(13,27,51,0.08)":"none"}}>
+            <div key={t.id} onClick={()=>{setTemplateId(t.id);setChecks({});setNotes({});setPhotos({});setReportId(newId());}} style={{flex:1,padding:"10px 12px",borderRadius:12,cursor:"pointer",border:templateId===t.id?`2px solid ${C.primary}`:`1px solid ${C.border}`,background:templateId===t.id?C.primaryLight:"#fff",boxShadow:templateId===t.id?"0 0 0 3px rgba(13,27,51,0.08)":"none"}}>
               <div style={{fontSize:12.5,fontWeight:700,color:templateId===t.id?C.primary:C.text}}>{t.name}</div>
               <div style={{fontSize:10.5,color:C.faint,marginTop:2}}>{t.items.length} items</div>
             </div>
@@ -2745,15 +2808,23 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
           <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:4}}>Schedule next inspection <span style={{color:C.urgent.text}}>*</span></div>
           <div style={{fontSize:11.5,color:C.muted,marginBottom:8,lineHeight:1.4}}>Required before completing. It appears on the report you email to the owner.</div>
           {/* Was a fixed list of four dates that would quietly go stale. */}
-          <input type="date" value={nextDate} onChange={e=>setNextDate(e.target.value)}
+          <input type="date" min={today} value={nextDate} onChange={e=>setNextDate(e.target.value)}
             style={{width:"100%",border:`1px solid ${nextDate?C.primary:C.border}`,borderRadius:10,padding:"11px 12px",fontSize:13,fontFamily:"inherit",color:nextDate?C.text:C.faint,outline:"none",background:"#fff",boxSizing:"border-box"}} />
         </div>
 
+        {failed&&(
+          <div style={{display:"flex",gap:8,alignItems:"flex-start",padding:"11px 13px",borderRadius:12,background:"#FEF2F2",border:"1px solid #FECACA"}}>
+            <Icon name="warning" size={16} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
+            <span style={{fontSize:11.5,color:"#B91C1C",lineHeight:1.45}}>Not saved. {failed} Your answers are still here.</span>
+          </div>
+        )}
+
         <button
           onClick={submit}
-          style={{width:"100%",background:canSubmit?C.primary:"#E5E1D8",color:canSubmit?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:canSubmit?"pointer":"default",fontFamily:"inherit",marginTop:4,boxShadow:canSubmit?"0 2px 10px rgba(13,27,51,0.28)":"none"}}
+          disabled={saving}
+          style={{width:"100%",background:canSubmit&&!saving?C.primary:"#E5E1D8",color:canSubmit&&!saving?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:canSubmit&&!saving?"pointer":"default",fontFamily:"inherit",marginTop:4,boxShadow:canSubmit&&!saving?"0 2px 10px rgba(13,27,51,0.28)":"none"}}
         >
-          {done===0?"Complete checklist to submit":!nextDate?"Schedule next inspection to submit":`Complete & confirm (${done}/${total} items)`}
+          {saving?"Saving…":done===0?"Complete checklist to submit":!property?"Choose a property to submit":!nextDate?"Schedule next inspection to submit":passedDate?"The next inspection date has passed":`Complete & confirm (${done}/${total} items)`}
         </button>
       </div>
     </div>
@@ -2761,21 +2832,37 @@ function InspectionScreen({onBack,templates=[],properties=[],onManageTemplates,o
 }
 
 // ── INSPECTION TEMPLATES (employee-managed) ──────────────────────────────────
-function TemplatesScreen({onBack,templates,setTemplates,api,role,setRole}) {
+function TemplatesScreen({onBack,templates,templatesUnread,setTemplates,api,onFailed,role,setRole}) {
   const [editing, setEditing] = useState(null); // template being created/edited
+  const [busy, setBusy] = useState(null); // id of the one being saved or deleted
   const blankItem = () => ({id:`n${Math.floor(Math.random()*100000)}`, category:"General", label:"", critical:false});
 
-  const startNew  = () => setEditing({id:`t${Math.floor(Math.random()*100000)}`, name:"", desc:"", items:[blankItem()], isNew:true});
+  const startNew  = () => setEditing({id:newId(), name:"", desc:"", items:[blankItem()], isNew:true});
   const startEdit = (t) => setEditing({...t, items:t.items.map(i=>({...i})), isNew:false});
-  const remove    = (id) => { setTemplates(prev=>prev.filter(t=>t.id!==id)); api?.deleteTemplate(id).catch(()=>{}); };
+  // Both wait for the server before the list changes. Errors used to be ignored,
+  // so a checklist could look saved, or gone, when neither had happened.
+  const remove = async (id) => {
+    if (busy) return;
+    setBusy(id); onFailed("");
+    try { await api?.deleteTemplate(id); setTemplates(prev=>prev.filter(t=>t.id!==id)); }
+    catch (e) { onFailed(`That checklist wasn't deleted. ${e.message}`); }
+    setBusy(null);
+  };
 
-  const save = () => {
+  const save = async () => {
+    if (busy) return;
     const cleanItems = editing.items.filter(i=>i.label.trim());
     if (!editing.name.trim() || !cleanItems.length) return;
-    const rec = {id:editing.id, name:editing.name.trim(), desc:editing.desc.trim()||`${cleanItems.length} items`, items:cleanItems};
-    setTemplates(prev => editing.isNew ? [...prev, rec] : prev.map(t=>t.id===rec.id?rec:t));
-    if (editing.isNew) api?.createTemplate(rec).catch(()=>{}); else api?.updateTemplate(rec.id, rec).catch(()=>{});
-    setEditing(null);
+    const rec = {id:editing.id, name:editing.name.trim(), desc:editing.desc.trim(), items:cleanItems};
+    setBusy(rec.id); onFailed("");
+    try {
+      if (editing.isNew) await api?.createTemplate(rec); else await api?.updateTemplate(rec.id, rec);
+      setTemplates(prev => editing.isNew ? [...prev, rec] : prev.map(t=>t.id===rec.id?rec:t));
+      // The boxes still take typing while this saves. Anything added since he
+      // pressed Save stays on screen for another press instead of being lost.
+      setEditing(prev => prev===editing ? null : prev?.id===rec.id ? {...prev,isNew:false} : prev);
+    } catch (e) { onFailed(`That checklist wasn't saved. ${e.message}`); }
+    setBusy(null);
   };
 
   const setItem = (idx, patch) => setEditing(prev=>({...prev, items:prev.items.map((it,i)=>i===idx?{...it,...patch}:it)}));
@@ -2826,8 +2913,8 @@ function TemplatesScreen({onBack,templates,setTemplates,api,role,setRole}) {
             <span style={{fontSize:12.5,fontWeight:700,color:C.primary}}>Add item</span>
           </div>
         </div>
-        <button onClick={save} style={{width:"100%",background:editorValid?C.primary:"#E5E1D8",color:editorValid?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:editorValid?"pointer":"default",fontFamily:"inherit"}}>
-          {editing.isNew?"Create template":"Save changes"}
+        <button onClick={save} disabled={!!busy} style={{width:"100%",background:editorValid&&!busy?C.primary:"#E5E1D8",color:editorValid&&!busy?"#fff":C.faint,fontSize:14,fontWeight:700,padding:"14px",borderRadius:14,border:"none",cursor:editorValid&&!busy?"pointer":"default",fontFamily:"inherit"}}>
+          {busy?"Saving…":editing.isNew?"Create template":"Save changes"}
         </button>
       </div>
     </div>
@@ -2851,11 +2938,12 @@ function TemplatesScreen({onBack,templates,setTemplates,api,role,setRole}) {
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
               <div style={{flex:1,minWidth:0,paddingRight:8}}>
                 <div style={{fontSize:14,fontWeight:700,color:C.text}}>{t.name}</div>
-                <div style={{fontSize:11.5,color:C.muted,marginTop:2}}>{t.desc} · {t.items.length} items</div>
+                <div style={{fontSize:11.5,color:C.muted,marginTop:2}}>{/* Older ones were saved with a count as their description. */}
+                  {t.desc&&!/^\d+ items?$/.test(t.desc)?`${t.desc} · `:""}{t.items.length} item{t.items.length===1?"":"s"}</div>
               </div>
               <div style={{display:"flex",gap:6,flexShrink:0}}>
                 <button onClick={()=>startEdit(t)} style={{background:C.primaryLight,color:C.primary,fontSize:11.5,fontWeight:700,padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",fontFamily:"inherit"}}>Edit</button>
-                <button onClick={()=>remove(t.id)} style={{background:C.urgent.bg,color:C.urgent.text,fontSize:11.5,fontWeight:700,padding:"6px 12px",borderRadius:20,border:`1px solid ${C.urgent.border}`,cursor:"pointer",fontFamily:"inherit"}}>Delete</button>
+                <button onClick={()=>remove(t.id)} disabled={!!busy} style={{background:C.urgent.bg,color:C.urgent.text,fontSize:11.5,fontWeight:700,padding:"6px 12px",borderRadius:20,border:`1px solid ${C.urgent.border}`,cursor:busy?"default":"pointer",fontFamily:"inherit"}}>{busy===t.id?"Deleting…":"Delete"}</button>
               </div>
             </div>
             <div style={{display:"flex",flexWrap:"wrap",gap:5,marginTop:10}}>
@@ -2865,7 +2953,8 @@ function TemplatesScreen({onBack,templates,setTemplates,api,role,setRole}) {
             </div>
           </div>
         ))}
-        {templates.length===0 && (
+        {templatesUnread&&<CouldNotLoad what="the checklists" />}
+        {!templatesUnread && templates.length===0 && (
           <div style={{textAlign:"center",padding:"32px 16px",color:C.faint,fontSize:13}}>No templates yet. Tap “+ New” to create one.</div>
         )}
       </div>
@@ -2874,7 +2963,7 @@ function TemplatesScreen({onBack,templates,setTemplates,api,role,setRole}) {
 }
 
 // ── NEW WORK ORDER SCREEN ────────────────────────────────────────────────────
-function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
+function NewWorkOrderScreen({me,properties,onBack,onSent,onCreated,role,setRole}) {
   // Whether a submitted request genuinely reaches the office. This screen makes
   // the app's strongest promise to a resident, so it must not overstate it.
   const {syncs=true} = useLive();
@@ -2896,6 +2985,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
   const [submitted,setSubmitted] = useState(false);
   const [saving,setSaving]       = useState(false);
   const [failed,setFailed]       = useState("");
+  const leave = useLeaveTimer(onSent);
   // Staff file on someone's behalf, so they must name the unit and its current
   // tenant — Buildium refuses a request without both. Residents supply them
   // from their own session and never see this.
@@ -2969,7 +3059,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
     setWarning(res?.warning || "");
     setSubmitted(true);
     // Give a warning time to be read; a clean success can move on quickly.
-    setTimeout(()=>onBack(), res?.warning ? 4500 : 1600);
+    leave(res?.warning ? 4500 : 1600);
   };
 
   if (submitted) return (
@@ -2980,7 +3070,7 @@ function NewWorkOrderScreen({me,properties,onBack,onCreated,role,setRole}) {
         <div style={{fontSize:20,fontWeight:600,letterSpacing:"-.005em",color:C.text,fontFamily:C.display}}>
           {isResident ? (syncs?"Request sent":"Request saved") : (syncs?"Work order created":"Work order saved")}
         </div>
-        <div style={{fontSize:13,color:C.muted,textAlign:"center",lineHeight:1.6}}>
+        <div style={{fontSize:13,color:C.muted,textAlign:"center",lineHeight:1.6,overflowWrap:"anywhere"}}>
           {isResident
             ? (syncs
                 ? `"${title}" has gone to Stephen Fleming Realty. You'll be notified when a vendor is assigned.`
@@ -3630,7 +3720,7 @@ function OwnerReportScreen({onBack,role,setRole}) {
           <>
             <div>
               <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:".14em",color:C.faint,marginBottom:6}}>Property <span style={{color:C.urgent.text}}>*</span></div>
-              <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search a property or owner…"
+              <input value={q} onChange={e=>{setQ(e.target.value);setPick("");}} placeholder="Search a property or owner…"
                 style={{width:"100%",border:`1px solid ${C.border}`,borderRadius:11,padding:"11px 13px",fontSize:13,fontFamily:"inherit",color:C.text,outline:"none",background:"#fff",boxSizing:"border-box",marginBottom:8}} />
               <select value={pick} onChange={e=>setPick(e.target.value)}
                 style={{width:"100%",border:`1px solid ${pick?C.primary:C.border}`,borderRadius:11,padding:"12px",fontSize:13,fontFamily:"inherit",color:pick?C.text:C.faint,outline:"none",background:"#fff",appearance:"none"}}>
@@ -3685,7 +3775,7 @@ const rentalFacts = (v) => [v.beds, v.baths, v.size?`${v.size.toLocaleString("en
 // Only a date still to come is news. The office leaves old ones in place.
 const rentalFrom = (v) => {
   const d=String(v.availableDate||"").slice(0,10);
-  return d>new Date().toISOString().slice(0,10) ? `Available ${fmtDate(d)}` : "Available now";
+  return d>officeDate() ? `Available ${fmtDate(d)}` : "Available now";
 };
 // Their text ends with "To apply: <link>" and "To schedule a showing: <link>".
 // The buttons underneath do that, and a bare link in here can't be tapped.
@@ -3929,12 +4019,15 @@ function RenewalsCard({onOpen}) {
 }
 
 function RenewalDetail({r,reading,onBack}) {
+  const ended=r.daysLeft!=null&&r.daysLeft<0;
   const facts=[
-    ["Lease ends",r.ends?`${fmtDate(r.ends)} (${leaseEndText(r).toLowerCase()})`:"No end date"],
-    [["renewed","later"].includes(r.group)?"Last offer sent":"Offer sent",r.offerSent?`${fmtDate(r.offerSent)}${r.ends&&r.offerSent<r.ends&&["waiting","review","accepted","declined","needs"].includes(r.group)?`, ${plural(daysApart(r.offerSent,r.ends),"day")} before the lease ends`:""}`:offerText(r,reading)],
+    [ended?"Lease ended":"Lease ends",r.ends?`${fmtDate(r.ends)} (${leaseEndText(r).toLowerCase()})`:"No end date"],
+    [["renewed","later"].includes(r.group)?"Last offer sent":"Offer sent",r.offerSent?`${fmtDate(r.offerSent)}${r.ends&&r.offerSent<r.ends&&["waiting","review","accepted","declined","needs"].includes(r.group)?`, ${plural(daysApart(r.offerSent,r.ends),"day")} before the lease ${ended?"ended":"ends"}`:""}`:offerText(r,reading)],
     ["Rent now",r.rent?`${money(r.rent)} a month`:"Not in Buildium"],
     ["Lease began",r.starts?fmtDate(r.starts):"Not in Buildium"],
-    ["If nobody renews",!r.ends?"Already has no end date":r.rollsOver?"Goes month to month":"The lease ends on that date"],
+    // Buildium keeps a lease active after its end date, so some of these are over.
+    ...(!ended?[["If nobody renews",!r.ends?"Already has no end date":r.rollsOver?"Goes month to month":"The lease ends on that date"]]
+      :r.rollsOver?[["Now","It went month to month"]]:[]),
     ...(r.renewedOn?[["Renewed on",fmtDate(r.renewedOn)]]:[]),
   ];
   const what={offer:"Renewal offer",followup:"Follow-up",increase:"Rent increase notice"};
@@ -4226,7 +4319,7 @@ function MapScreen({onBack,role,setRole}) {
 
 
 // ── ROOT ──────────────────────────────────────────────────────────────────────
-export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs = true, onReload }) {
+export default function PhoneApp({ initial, api, onSignOut, onAccountDeleted, onViewAs, canViewAs = true, onReload }) {
   const me = initial.me;
   const role = me.role;
   const [screen,setScreen]            = useState("home");
@@ -4235,7 +4328,8 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   const [assigningOrder,setAssigningOrder] = useState(null);
   const [templates,setTemplates]      = useState(initial.templates || []);
   const [inspections,setInspections]  = useState(initial.inspections || []);
-  // Surfaced when a write is rejected after the UI has already moved on.
+  // Surfaced when a write is rejected after the UI has already moved on. Text,
+  // or {title,text} when only part of it was lost.
   const [notice,setNotice]            = useState("");
   // Bumped after a new profile picture is saved, so every <Avatar> re-requests
   // instead of showing the browser's cached copy of the old one.
@@ -4274,9 +4368,41 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
     if(id){ openChat({conversation:id}); window.history.replaceState(null,"","/app"); }
   },[openChat]);
 
-  const handleOrder  = (o) => { setSelectedOrder(o); setScreen("detail"); };
+  // How the orders list was left, so opening a job doesn't lose it.
+  const [orderFilter,setOrderFilter] = useState("all");
+  const [orderSearch,setOrderSearch] = useState("");
+  const orderScroll = useRef(0);
+  const [orderList,setOrderList] = useState(0);   // raised to open the list afresh, at the top
+  // A half-filled inspection, kept until it is submitted.
+  const inspectionDraft = useRef({});
+  const [inspectionForm,setInspectionForm] = useState(0);   // raised to show answers that were put back
+  // Reports that didn't save after their form was left. Each waits for the form to
+  // be free, so one can't replace another. A form that was only opened gives way.
+  const unsavedReports = useRef([]);
+  const putBackReport = () => {
+    const now = inspectionDraft.current;
+    if (!unsavedReports.current.length || now.busy || [now.checks,now.notes,now.photos].some(x=>Object.keys(x||{}).length)) return;
+    inspectionDraft.current = unsavedReports.current.shift();
+    if (now.reportId) setInspectionForm(n=>n+1);
+  };
+  useEffect(putBackReport,[screen]);
+  // The screen a job, a new order or an inspection was opened from: where Back goes.
+  const [from,setFrom] = useState("orders");
+  const openFrom = (s) => { setFrom(screen); setScreen(s); };
+  const goBack   = () => setScreen(from);
+  const backLabel = {home:"Home",inspections:"Inspections"}[from]||"Orders";
+
+  const handleOrder  = (o) => { setSelectedOrder(o); openFrom("detail"); };
   const handleAssign = (o) => { setAssigningOrder(o); setScreen("assign"); };
-  const handleNav    = (s) => { setScreen(s); setSelectedOrder(null); setAssigningOrder(null); };
+  const handleNav    = (s) => {
+    if (s==="neworder") setFrom(screen);
+    if (s==="orders") { setOrderFilter("all"); setOrderSearch(""); orderScroll.current=0; setOrderList(n=>n+1); }
+    setScreen(s); setSelectedOrder(null); setAssigningOrder(null);
+  };
+  const handleSignOut= async () => {
+    const res = await onSignOut();
+    if (res?.error) setNotice({title:"You're still signed in",text:res.error});
+  };
   // Role switching now re-authenticates as the seeded role account (demo only) and
   // reloads scoped data. In live mode a user has one role, so this is disabled.
   const handleSetRole= (r) => { if (canViewAs && onViewAs) onViewAs(r); };
@@ -4293,7 +4419,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
       case "available": if (rentalBack.current) rentalBack.current(); else handleNav("home"); return;
       case "assign":    setScreen("detail"); return;
       case "templates": setScreen("inspection"); return;
-      case "detail": case "inspection": case "neworder": setScreen("orders"); return;
+      case "detail": case "inspection": case "neworder": goBack(); return;
       default:          handleNav("home");
     }
   };
@@ -4304,48 +4430,69 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
   // for a request the office never received. Each write now awaits the server,
   // restores the previous state if it failed, and returns the outcome so the
   // caller can say something true.
+  //
+  // Each one changes only its own record in the list as it is by then. Putting
+  // back a copy of the whole list undid whatever else was saved while it waited.
   const handleCreated = async (o) => {
-    const previous = orders;
-    setOrders([o, ...previous]);
+    setOrders(list=>[o, ...list]);
     if (!api?.createOrder) return {ok:true};
     try {
       const {order: saved, warning} = await api.createOrder(o);
-      // Keep what the server actually stored — its id is the real one.
-      setOrders([saved || o, ...previous]);
+      // Keep what the server actually stored — its id is the real one. Found by
+      // the object: the made-up id can match a real job's.
+      setOrders(list=>[saved || o, ...list.filter(x=>x!==o)]);
       return {ok:true, warning: warning || null};
     } catch (e) {
-      setOrders(previous);
+      setOrders(list=>list.filter(x=>x!==o));
       return {ok:false, error:e.message};
     }
   };
 
-  const handleInspectionDone = async (rec) => {
-    const previous = inspections;
-    setInspections([rec, ...previous]);
-    setScreen("inspections");
+  const handleInspectionDone = async (rec, form) => {
+    setNotice("");
+    setInspections(list=>[rec, ...list]);
     if (!api?.addInspection) return {ok:true};
     try {
       const saved = await api.addInspection(rec);
-      setInspections([saved || rec, ...previous]);
+      setInspections(list=>[saved || rec, ...list.filter(x=>x.id!==rec.id)]);
       return {ok:true};
     } catch (e) {
-      setInspections(previous);
-      setNotice(`That inspection wasn't saved. ${e.message}`);
+      setInspections(list=>list.filter(x=>x.id!==rec.id));
+      const left = form && inspectionDraft.current.busy !== rec.id;
+      if (left) { unsavedReports.current.push(form); putBackReport(); }
+      const waits = unsavedReports.current.includes(form);   // another one is being filled in
+      setNotice(left ? {text:`The inspection of ${rec.property} wasn't saved. ${e.message} ${waits?"Your answers are kept, and come up after this one.":"Tap here for your answers."}`, inspection:!waits}
+        : `That inspection wasn't saved. ${e.message}`);
       return {ok:false, error:e.message};
     }
   };
 
   const updateOrderLocal = async (id, patch) => {
-    const previous = orders;
-    setOrders(previous.map(o=>o.id===id?{...o,...patch}:o));
+    setNotice("");
+    const before = orders.find(o=>o.id===id);
+    setOrders(list=>list.map(o=>o.id===id?{...o,...patch}:o));
     if (!api?.updateOrder) return {ok:true};
-    try { await api.updateOrder(id, patch); return {ok:true}; }
-    catch (e) {
-      setOrders(previous);
+    try {
+      const {order: saved, warning} = await api.updateOrder(id, patch);
+      if (warning) {
+        // The photos or note didn't all store. Show what the server really has,
+        // so a job with no proof isn't left looking submitted. Only these
+        // fields: the server's copy here doesn't carry the contractor.
+        if (saved?.status) setOrders(prev=>prev.map(o=>o.id===id?{...o,status:saved.status,vendorCompleted:!!saved.vendorCompleted,completionPhotos:saved.completionPhotos,photoAdded:saved.photoAdded,completionNote:saved.completionNote}:o));
+        setNotice({title:"Not everything saved",text:warning});
+      }
+      return {ok:true, warning};
+    } catch (e) {
+      const undo = Object.fromEntries(Object.keys(patch).map(k=>[k,before?.[k]]));
+      setOrders(list=>list.map(o=>o.id===id?{...o,...undo}:o));
       setNotice(`That change wasn't saved. ${e.message}`);
       return {ok:false, error:e.message};
     }
   };
+
+  // Lists the server couldn't read this time. They arrive empty, which must not
+  // be shown as "there are none".
+  const notRead = (what) => (initial.unavailable || []).includes(what);
 
   const homeScreen = role==="employee"
     ? <EmployeeHome me={me} orders={orders} onNav={handleNav} onMessage={openChat} onOrder={handleOrder} role={role} setRole={handleSetRole} />
@@ -4355,7 +4502,7 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
     ? <VendorHome me={me} orders={orders} onOrder={handleOrder} role={role} setRole={handleSetRole} />
     : role==="applicant"
     ? <ApplicantHome me={me} applicationsEnabled={initial.applicationsEnabled!==false} role={role} setRole={handleSetRole} />
-    : <OwnerHome me={me} inspections={inspections} balances={initial.balances} properties={initial.properties} balancesEnabled={initial.balancesEnabled!==false} role={role} setRole={handleSetRole} />;
+    : <OwnerHome me={me} inspections={inspections} inspectionsUnread={notRead("inspections")} balances={initial.balances} properties={initial.properties} balancesEnabled={initial.balancesEnabled!==false} role={role} setRole={handleSetRole} />;
 
   const sharedProps = {role, setRole:handleSetRole, canViewAs, me, properties:initial.properties};
   const navActive = ["detail","assign","inspection","inspections","neworder","templates","ownerreport","rollout","map"].includes(screen) ? "orders" : ["available","renewals"].includes(screen) ? "home" : screen;
@@ -4403,29 +4550,29 @@ export default function PhoneApp({ initial, api, onSignOut, onViewAs, canViewAs 
         `}</style>
         {/* A write that failed after the screen already moved on. Tapping dismisses. */}
         {notice && (
-          <div onClick={()=>setNotice("")} className="fl-fade" style={{position:"absolute",top:12,left:12,right:12,zIndex:60,background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:13,padding:"11px 13px",display:"flex",gap:10,alignItems:"flex-start",boxShadow:"0 10px 30px rgba(0,0,0,.22)",cursor:"pointer"}}>
+          <div onClick={()=>{ if(notice.inspection&&screen!=="inspection") openFrom("inspection"); setNotice(""); }} className="fl-fade" style={{position:"absolute",top:12,left:12,right:12,zIndex:60,background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:13,padding:"11px 13px",display:"flex",gap:10,alignItems:"flex-start",boxShadow:"0 10px 30px rgba(0,0,0,.22)",cursor:"pointer"}}>
             <Icon name="warning" size={17} style={{color:"#B91C1C",marginTop:1,flexShrink:0}} />
             <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:12.5,fontWeight:700,color:"#B91C1C",marginBottom:2}}>Not saved</div>
-              <div style={{fontSize:11.5,color:"#B91C1C",opacity:.9,lineHeight:1.45,wordBreak:"break-word"}}>{notice}</div>
+              <div style={{fontSize:12.5,fontWeight:700,color:"#B91C1C",marginBottom:2}}>{notice.title||"Not saved"}</div>
+              <div style={{fontSize:11.5,color:"#B91C1C",opacity:.9,lineHeight:1.45,wordBreak:"break-word"}}>{notice.text||notice}</div>
             </div>
           </div>
         )}
         {screen==="home"       && homeScreen}
-        {screen==="orders"     && <OrdersScreen      orders={orders} onOrder={handleOrder} onNav={handleNav} onNewOrder={()=>setScreen("neworder")} onInspection={()=>setScreen("inspection")} {...sharedProps} />}
-        {screen==="detail"     && selectedOrder   && <DetailScreen   order={selectedOrder}  orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={()=>setScreen("orders")} onAssign={handleAssign} onMessage={openChat} {...sharedProps} />}
+        {screen==="orders"     && <OrdersScreen      key={orderList} orders={orders} filter={orderFilter} setFilter={setOrderFilter} q={orderSearch} setQ={setOrderSearch} scrollRef={orderScroll} onOrder={handleOrder} onNav={handleNav} onNewOrder={()=>openFrom("neworder")} onInspection={()=>openFrom("inspection")} {...sharedProps} />}
+        {screen==="detail"     && selectedOrder   && <DetailScreen   order={selectedOrder}  orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={goBack} backLabel={backLabel} onAssign={handleAssign} onMessage={openChat} {...sharedProps} />}
         {screen==="assign"     && assigningOrder  && <AssignScreen   order={assigningOrder} orders={orders} setOrders={setOrders} onUpdateOrder={updateOrderLocal} onBack={()=>setScreen("detail")} {...sharedProps} />}
         {screen==="messages"   && <MessagesScreen orders={orders} seen={seen} markSeen={markSeen} onNav={handleNav} target={chatTarget} onTargetUsed={chatOpened} backRef={chatBack} onUnread={setUnread} {...sharedProps} />}
-        {screen==="profile"    && <ProfileScreen     me={me} role={role} setRole={handleSetRole} onNav={handleNav} onSignOut={onSignOut} canViewAs={canViewAs} ownerBalance={initial.myOwnerBalance||null} />}
-        {screen==="inspections"&& <InspectionsScreen onBack={()=>handleNav("home")} onNewInspection={()=>setScreen("inspection")} {...sharedProps} />}
-        {screen==="inspection" && <InspectionScreen  onBack={()=>setScreen("orders")} templates={templates} onManageTemplates={()=>setScreen("templates")} onInspectionDone={handleInspectionDone} {...sharedProps} />}
+        {screen==="profile"    && <ProfileScreen     me={me} role={role} setRole={handleSetRole} onNav={handleNav} onSignOut={handleSignOut} onAccountDeleted={onAccountDeleted} canViewAs={canViewAs} ownerBalance={initial.myOwnerBalance||null} />}
+        {screen==="inspections"&& <InspectionsScreen onBack={()=>handleNav("home")} onNewInspection={()=>openFrom("inspection")} {...sharedProps} />}
+        {screen==="inspection" && <InspectionScreen  key={inspectionForm} draft={inspectionDraft} onBack={goBack} backLabel={backLabel} templates={templates} templatesUnread={notRead("templates")} onManageTemplates={()=>setScreen("templates")} onInspectionDone={handleInspectionDone} onDone={()=>setScreen("inspections")} {...sharedProps} />}
         {screen==="map"        && <MapScreen         onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="ownerreport"&& <OwnerReportScreen onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="rollout"    && <RolloutScreen     onBack={()=>handleNav("home")} {...sharedProps} />}
         {screen==="renewals"   && role==="employee" && <RenewalsScreen onBack={()=>handleNav("home")} backRef={renewalBack} {...sharedProps} />}
         {screen==="available"  && <AvailableScreen   onBack={()=>handleNav("home")} backRef={rentalBack} {...sharedProps} />}
-        {screen==="templates"  && <TemplatesScreen   onBack={()=>setScreen("inspection")} templates={templates} setTemplates={setTemplates} api={api} {...sharedProps} />}
-        {screen==="neworder"   && <NewWorkOrderScreen onBack={()=>setScreen("orders")} onCreated={handleCreated} {...sharedProps} />}
+        {screen==="templates"  && <TemplatesScreen   onBack={()=>setScreen("inspection")} templates={templates} templatesUnread={notRead("templates")} setTemplates={setTemplates} api={api} onFailed={setNotice} {...sharedProps} />}
+        {screen==="neworder"   && <NewWorkOrderScreen onBack={goBack} onSent={()=>handleNav("orders")} onCreated={handleCreated} {...sharedProps} />}
         <NavBar active={navActive} onNav={handleNav} role={role} unread={unread} />
       </div>
     </div>

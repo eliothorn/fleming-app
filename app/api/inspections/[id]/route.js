@@ -15,7 +15,10 @@ export async function GET(request, { params }) {
   if (!["employee", "owner"].includes(me.role)) {
     return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
-  const inspection = await getInspection(params.id);
+  if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
+  let inspection;
+  try { inspection = await getInspection(params.id); }
+  catch (e) { return NextResponse.json({ error: e.message }, { status: 502 }); }
   if (!inspection) return NextResponse.json({ error: "Inspection not found." }, { status: 404 });
   const scope = await ownerScope(me, me.role === "owner" ? await buildium(me).listProperties() : []);
   if (scope && !nameInScope(scope, inspection.property)) {

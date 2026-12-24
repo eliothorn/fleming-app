@@ -26,6 +26,7 @@ export async function GET(request) {
     if (!me || me.role !== "employee") {
       return NextResponse.json({ error: "Employees only." }, { status: 403 });
     }
+    if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
   }
 
   if (!isBuildiumLive()) {

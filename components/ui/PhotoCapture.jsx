@@ -34,14 +34,17 @@ const C = {
 // a canvas also turns iPhone HEIC into JPEG, which every viewer can show.
 // If the browser cannot decode the file, the original is sent unchanged.
 const MAX_EDGE = 1600;
-async function shrink(file) {
+export async function shrink(file) {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
     const w = Math.round(bitmap.width * scale), h = Math.round(bitmap.height * scale);
     const canvas = document.createElement("canvas");
     canvas.width = w; canvas.height = h;
-    canvas.getContext("2d").drawImage(bitmap, 0, 0, w, h);
+    const ctx = canvas.getContext("2d");
+    // JPEG has no see-through, so a logo's clear background would come out black.
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bitmap, 0, 0, w, h);
     bitmap.close?.();
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
     if (!blob) return file;

@@ -1,12 +1,13 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { isSupabaseConfigured } from "@/lib/env";
 import { devSignup } from "@/lib/auth/devStore";
 import { supaSignup } from "@/lib/auth/supabaseBackend";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 
 export async function POST(request) {
-  const { email, password, name } = await request.json().catch(() => ({}));
+  const { email, password, name } = await bodyOf(request);
   const result = isSupabaseConfigured()
     ? await supaSignup({ email, password, name })
     : devSignup({ email, password, name });

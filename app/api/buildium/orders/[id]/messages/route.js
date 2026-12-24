@@ -11,6 +11,8 @@
 import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
+import { isBuildiumLive } from "@/lib/env";
+import { ownerScope, inScope } from "@/lib/ownerScope";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -29,17 +31,25 @@ export async function GET(request, { params }) {
 
   try {
     // Re-derive what this person is allowed to see, rather than trusting the id.
+    // The same rules as the bootstrap route.
+    const own = await ownerScope(me);
+    const myVendor = me.role === "vendor" ? me.entity?.vendorId : null;
     const scope = {
+      ...(own ? { propertyIds: [...own.ids] } : {}),
+      ...(myVendor != null ? { vendorId: myVendor } : {}),
       ...(me.role === "resident" && me.entity?.tenantId != null ? { residentId: me.entity.tenantId } : {}),
       withVendors: seesVendors,
     };
     const all = await b.listOrders(scope);
 
     let visible = all;
-    if (me.role === "vendor") visible = all.filter((o) => o.vendorId === me.entity?.vendorId);
+    if (me.role === "vendor") visible = myVendor == null ? [] : all.filter((o) => o.vendorId === myVendor);
+    else if (own) visible = all.filter((o) => inScope(own, o.propertyId));
     else if (me.role === "resident") {
       const myId = me.entity?.tenantId;
-      const myName = me.entity?.name;
+      // The name is whatever somebody typed at signup, so it only counts for the
+      // made-up records, which carry no id.
+      const myName = isBuildiumLive() && !me.demo ? null : me.entity?.name;
       visible = all.filter((o) =>
         myId != null && o.residentId != null ? o.residentId === myId : Boolean(myName) && o.residentName === myName
       );

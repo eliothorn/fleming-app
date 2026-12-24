@@ -6,7 +6,7 @@ import { addDays, eastern } from "@/lib/office/times";
 import { Letter } from "./Email";
 import Icon from "./icons";
 import { Alert, Thread } from "./Messages";
-import { Ghost, Head, Held, Mark, Panes, Pic, Record, STRAY, backToRow, brief, dollars, letGo, shorter, useOffice } from "./parts";
+import { Ghost, Head, Held, Mark, Panes, Pic, Record, STRAY, backToRow, brief, dollars, letGo, shorter, started, useOffice } from "./parts";
 import { bill, contractor, renewal, repair, todo } from "./records";
 
 const nextMonday = (today) => { let d = addDays(today, 1); while (new Date(`${d}T12:00:00Z`).getUTCDay() !== 1) d = addDays(d, 1); return d; };
@@ -43,8 +43,11 @@ const nameOf = (x) => ({ mail: () => x.mail.from_name || x.mail.from_email, chat
 
 const LaterChoices = ({ busy, onPick, onCancel }) => {
   const today = eastern().date;
+  // Near the bottom of the list they would open out of sight.
+  const box = useRef(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, []);
   return (
-    <div className="of-when">
+    <div className="of-when" ref={box}>
       <span>Bring it back</span>
       <button className="of-btn" disabled={busy} onClick={() => onPick(addDays(today, 1))}>Tomorrow</button>
       <button className="of-btn" disabled={busy} onClick={() => onPick(nextMonday(today))}>Monday</button>
@@ -54,7 +57,7 @@ const LaterChoices = ({ busy, onPick, onCancel }) => {
   );
 };
 
-function Line({ mixed, item, on, show, go, onDone, onLater, onDismiss, onWrite }) {
+function Line({ mixed, item, on, show, go, letters, onDone, onLater, onDismiss, onWrite }) {
   const { wide, keep } = useOffice();
   const [step, setStep] = useState("");
   const run = async (fn) => { setStep("busy"); if (!(await fn())) setStep(""); };
@@ -66,7 +69,7 @@ function Line({ mixed, item, on, show, go, onDone, onLater, onDismiss, onWrite }
   const edge = edgeOf(item);
   const picture = PICTURE[kindOf(item)] || PICTURE[s] || s;
   const typed = keep[wordsOf(keyOf(item))];
-  const mine = !on && Boolean(typed?.trim ? typed.trim() : typed);
+  const mine = !on && (typed?.trim ? Boolean(typed.trim()) : started(typed, item.r && letters[kindOf(item)]?.(item.r)));
   const words = mine ? "You started this. It hasn't been sent." : wide ? item.brief ?? item.sub : item.sub;
   return (
     <li className={`of-line${on ? " on" : ""}${step === "later" ? " asking" : ""}`} data-s={s} data-row={keyOf(item)}>
@@ -88,6 +91,7 @@ function Line({ mixed, item, on, show, go, onDone, onLater, onDismiss, onWrite }
           {item.failed && <button className="of-btn" onClick={() => onDismiss(item)}>Got it</button>}
           {item.takeBack && <button className="of-btn" onClick={item.takeBack}>Take it back</button>}
           {item.act && <button className="of-btn" onClick={act}><span className="pic"><Icon name={picture} size={17} /></span>{item.act}</button>}
+          {!item.act && item.task?.link && <a className="of-btn" href={item.task.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
           </span>
         </div>
       )}
@@ -108,8 +112,8 @@ function AddTask({ onAdd }) {
   };
   return (
     <form className="of-add" onSubmit={save}>
-      <label className="grow">What needs doing<input autoFocus value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
-      <label>Due (optional)<input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
+      <label className="grow">What needs doing<input autoFocus readOnly={busy} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label>Due (optional)<input type="date" readOnly={busy} value={due} onChange={(e) => setDue(e.target.value)} /></label>
       <button className="of-btn main" disabled={busy || !title.trim()}>Add</button>
     </form>
   );
@@ -189,9 +193,10 @@ function Opened({ item, aim, by, peek, guard, focusRef, data, leases, repairs, f
   );
   return (
     <Record s={sectionOf(item)} mark={{ icon: PICTURE[sectionOf(item)] || sectionOf(item) }} {...shared} letter={item.letter && { ...item.letter, from }}
-      buttons={(item.failed || item.takeBack || (item.act && item.open)) && <>
+      buttons={(item.failed || item.takeBack || (item.act && item.open) || item.task?.link) && <>
         {item.takeBack && <Held guard={guard} className="of-btn main" onClick={item.takeBack}>Take it back</Held>}
         {item.act && item.open && <button className={`of-btn${item.takeBack ? "" : " main"}`} onClick={() => go(...item.open)}>{item.act}</button>}
+        {!item.act && item.task?.link && <a className="of-btn" href={item.task.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
         {item.failed && <Held guard={guard} onClick={() => onDismiss(item)}>Got it</Held>}
       </>} />
   );
@@ -271,7 +276,7 @@ export default function Day({ day, status, loading, notice, onUndo, onAdd, onMor
       <div className="of-listhead">
         <Pic icon="today" day="" />
         <div>
-          <h2>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h2>
+          <h2>{new Date(`${eastern().date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}</h2>
           <p>
             {day.done.length > 0 && <><button className="of-link" aria-expanded={panel === "done"} onClick={() => toggle("done")}>{day.done.length} done</button>, </>}
             {(!loading || day.count > 0) && `${day.count} left today`}
@@ -289,7 +294,7 @@ export default function Day({ day, status, loading, notice, onUndo, onAdd, onMor
       {notice}
       {loading && <p className={`of-empty${/reading/i.test(loading) ? " busy" : ""}`} role="status">{loading}</p>}
       {!loading && !day.count && <p className="of-empty">You&apos;re done for today.</p>}
-      {day.groups.map((g) => <Group key={g.k} g={g} open={isOpen(g.k)} current={wide ? current : null} onToggle={g.k === "first" ? null : () => flip(g.k)} onMore={onMore} go={go} show={show} onWrite={onWrite} {...doing} />)}
+      {day.groups.map((g) => <Group key={g.k} g={g} open={isOpen(g.k)} current={wide ? current : null} onToggle={g.k === "first" ? null : () => flip(g.k)} onMore={onMore} go={go} show={show} letters={opened.letters} onWrite={onWrite} {...doing} />)}
       {/reading buildium/i.test(loading) && <Ghost rows={day.groups.length ? 4 : 7} />}
       <p className="of-status">{status}</p>
     </>}>

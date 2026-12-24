@@ -17,7 +17,8 @@ function Market({ checkin, keep, onChange, onType, alone, onApproved }) {
   const run = async (what, body) => {
     setBusy(what); setError("");
     try {
-      const next = await call("/api/office/checkin", body);
+      // The key says which quarter he was reading. A page can be open when the next one starts.
+      const next = await call("/api/office/checkin", { ...body, key: checkin.key });
       delete keep[key];
       // Letters he already changed get the new market part too, unless he rewrote that part himself.
       for (const k of Object.keys(keep)) if (checkin.body && k.startsWith(`owner:${checkin.key}-`)) {
@@ -33,7 +34,7 @@ function Market({ checkin, keep, onChange, onType, alone, onApproved }) {
   const form = (
     <div className={`of-read${alone ? " of-answer" : ""}`}>
       <div className="over">
-      <label className="of-reply"><span>The market part, the same in every email</span><textarea rows={Math.max(14, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0))} maxLength={6000} value={text} onChange={(e) => type(e.target.value)} placeholder="Not written yet" /></label>
+      <label className="of-reply"><span>The market part, the same in every email</span><textarea rows={Math.max(14, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0))} maxLength={6000} readOnly={Boolean(busy)} value={text} onChange={(e) => type(e.target.value)} placeholder="Not written yet" /></label>
       {checkin.sources.length > 0 && <details className="of-earlier"><summary>Where each figure came from</summary><ul>{checkin.sources.map((s) => <li key={s.fact + s.url}>{s.fact}. <a href={s.url} target="_blank" rel="noreferrer">{new URL(s.url).hostname.replace(/^www\./, "")}</a></li>)}</ul></details>}
       </div>
       <div className="foot" ref={whole}>
@@ -54,13 +55,15 @@ function Market({ checkin, keep, onChange, onType, alone, onApproved }) {
 // Everybody at once, only from a connected Gmail: the app's own address may send
 // 100 emails a day, and sign-in links come out of the same 100. The run itself is
 // in Office.jsx, so it carries on while he's on another tab.
-function SendAll({ letters, keep, run, onSend }) {
+function SendAll({ letters, keep, run, counting, stale, onSend }) {
   const [ask, setAsk] = useState(false);
   if (run?.busy) return <p className="of-run" role="status">Sending, {run.sent} of {run.total} done</p>;
   if (letters.length < 2) {
     if (run?.error) return <p className="of-run late" role="alert">{run.error}</p>;
     return run?.done ? <p className="of-run" role="status">All {run.sent} are on their way from your Gmail. They take a few minutes to go out.</p> : null;
   }
+  if (counting) return <p className="of-run" role="status">Checking Buildium for the repairs you just finished. Then these can go out.</p>;
+  if (stale) return run?.error ? <p className="of-run late" role="alert">{run.error}</p> : null;
   const changed = letters.filter((m) => keep[`owner:${m.refId}`]).length;
   return (
     <div className="of-run row">
@@ -74,13 +77,15 @@ function SendAll({ letters, keep, run, onSend }) {
   );
 }
 
-export default function Owners({ owners, write, checkin, gmail, sample, log, first, focus, pick, run, head, onSendAll, onChange }) {
+export default function Owners({ owners, write, checkin, counting, stale, onCheck, gmail, sample, log, first, focus, pick, run, head, onSendAll, onChange }) {
   const { wide, keep, from } = useOffice();
   const [passed, setPassed] = useState(0);
   const [, redraw] = useState(0);
   // Nothing goes out while the market part has changes he hasn't approved.
   const typed = keep[`market:${checkin.key}`];
   const ready = checkin.approved && (typed === undefined || typed.trim() === checkin.body.trim());
+  // The next quarter's market part is written about a week before it starts.
+  const early = !checkin.body && !checkin.due;
   const ref = (o) => `${checkin.key}-${o.id}`;
   const build = (o) => ({ ...write(o), from });
   const left = owners.filter((o) => o.email && !log.mailed.has(`owner:${ref(o)}`));
@@ -93,22 +98,23 @@ export default function Owners({ owners, write, checkin, gmail, sample, log, fir
       head={<>
         {head}
         <h3 className="of-head">1. Read the market part</h3>
-        {!wide && <Market {...market} />}
+        {!wide && <Market key={checkin.key} {...market} />}
       </>}
       lead={{
         id: "market", start: !ready, passed,
-        pane: <Market {...market} alone onApproved={() => setPassed((n) => n + 1)} />,
+        pane: <Market key={checkin.key} {...market} alone onApproved={() => setPassed((n) => n + 1)} />,
         row: (on, show) => (
           <div className={`of-one${on ? " on" : ""}`} data-row="market">
             <Mark icon="chart" />
             <div className="mid"><button className="of-title" data-pick="" aria-current={on || undefined} onClick={() => show("row")}>{ready ? "Market part approved" : "The market part"}</button><p>The same in every email</p></div>
-            {ready ? <div className="act"><button className="of-btn" onClick={() => show("act")}>Read it again</button></div> : <span className="of-tag amber">Read this first</span>}
+            {ready ? <div className="act"><button className="of-btn" onClick={() => show("act")}>Read it again</button></div> : !early && <span className="of-tag amber">Read this first</span>}
           </div>
         ),
         then: <>
           <h3 className="of-head">2. Send them</h3>
-          <p className="of-intro">{ready ? "Each email starts with that owner's own homes: what's rented, what was fixed and what's still open." : checkin.approved ? "You changed the market part. Press \"I've read it, use this\" first, then these can go out." : "Approve the market part first, then these can go out."}</p>
-          {((ready && gmail) || run?.busy) && <SendAll letters={left.map(build)} keep={keep} run={run} onSend={onSendAll} />}
+          <p className="of-intro">{ready ? "Each email starts with that owner's own homes: what's rented, what was fixed and what's still open." : checkin.approved ? "You changed the market part. Press \"I've read it, use this\" first, then these can go out." : early ? `The ${checkin.name} emails aren't due yet. The market part gets written about a week before.` : "Approve the market part first, then these can go out."}</p>
+          {ready && stale && !run?.busy && left.length > 0 && <div className="of-run row"><span className="late" role="alert">Buildium didn&apos;t answer, so the repairs you just finished still count as open in these.</span><button className="of-btn" onClick={onCheck}>Try again</button></div>}
+          {((ready && gmail) || run?.busy) && <SendAll letters={left.map(build)} keep={keep} run={run} counting={counting} stale={stale} onSend={onSendAll} />}
           {ready && left.length > 1 && !gmail && !sample && <p className="of-intro">Once your Gmail is connected you can send all of them with one button. Until then, send them one at a time.</p>}
         </>,
       }} />

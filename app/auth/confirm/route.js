@@ -33,6 +33,8 @@ import { consumeSigninLink } from "@/lib/auth/signinLinks";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
+// The first sign-in reads Buildium's people, which can take a while.
+export const maxDuration = 60;
 
 // Supabase names this differently depending on what was sent; accept the lot
 // rather than dead-ending someone on a technicality.

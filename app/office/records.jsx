@@ -30,10 +30,10 @@ export const renewal = {
   card: (r) => ({
     s: "renewals", mark: { name: r.who }, title: r.who, sub: r.place, tag: <span className="of-tag own">{STANDS[r.group]?.[0]}</span>,
     facts: [
-      ["Lease ends", <>{r.ends ? shortDate(r.ends) : "No end date"} {endsIn(r)}</>, true],
+      [r.daysLeft < 0 ? "Lease ended" : "Lease ends", <>{r.ends ? shortDate(r.ends) : "No end date"} {endsIn(r)}</>, true],
       ["Rent", r.rent ? dollars(r.rent) : "Not set", true],
       ["Contact", <Contact key="c" email={r.email} phone={r.phone} />],
-      ["If nobody signs", r.ends && (r.rollsOver ? "It goes month to month" : "It ends on that date")],
+      r.daysLeft < 0 ? ["Now", r.rollsOver && "It went month to month"] : ["If nobody signs", r.ends && (r.rollsOver ? "It goes month to month" : "It ends on that date")],
       ["Where it stands", STANDS[r.group]?.[1]],
       r.group === "needs" && r.offerSent && ["Check this", "Buildium says no offer is out, but the office sent an email about it on the date shown."],
       ["Emails sent", r.emails.map((e) => `${shortDate(e.date)}, ${{ offer: "renewal offer", followup: "follow-up", increase: "rent increase notice" }[e.kind] || "email"}${e.by ? ` from ${e.by}` : ""}`).join("\n")],

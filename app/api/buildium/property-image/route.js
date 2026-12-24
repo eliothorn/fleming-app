@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
+import { ownerScope, inScope } from "@/lib/ownerScope";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,8 @@ export async function GET(request) {
 
   const propertyId = new URL(request.url).searchParams.get("propertyId");
   if (!propertyId) return NextResponse.json({ error: "A property is required." }, { status: 400 });
+  const own = await ownerScope(me);
+  if (own && !inScope(own, propertyId)) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
 
   try {
     const url = await buildium(me).propertyImageUrl(propertyId);

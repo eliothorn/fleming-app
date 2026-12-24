@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { isBuildiumLive } from "@/lib/env";
@@ -14,7 +15,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Not permitted to create work orders." }, { status: 403 });
   }
 
-  const input = await request.json().catch(() => ({}));
+  const input = await bodyOf(request);
   // Nothing the browser sends decides where a ticket lands or what state it is
   // created in. Category ids are derived from the chip label server-side, and
   // status is whitelisted to the three urgency keys the form actually offers —

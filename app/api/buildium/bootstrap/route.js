@@ -3,11 +3,12 @@
 // the portfolio's financials.
 import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
+import { refreshOnceADay } from "@/lib/auth/supabaseBackend";
 import { buildium } from "@/lib/buildium";
 import { listInspections as listDurableInspections } from "@/lib/inspections";
 import { listTemplates as listDurableTemplates } from "@/lib/templates";
 import { isBuildiumLive, submissionsReachOffice, assignmentsReachBuildium } from "@/lib/env";
-import { ownerScope, inScope, nameInScope } from "@/lib/ownerScope";
+import { ownerScope, inScope, isScopedOwner, nameInScope } from "@/lib/ownerScope";
 import { attachmentsFor, mergeAttachments } from "@/lib/orderAttachments";
 
 // A cold staff load still pages a lot of throttled Buildium requests (measured at
@@ -17,7 +18,9 @@ export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function GET(request) {
-  const me = await getServerUser(request);
+  // Before anything is read for them, because a new lease or a property bought
+  // changes what they are sent.
+  const me = await refreshOnceADay(await getServerUser(request));
   if (!me) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const b = buildium(me);
@@ -36,9 +39,12 @@ export async function GET(request) {
   // their own assignments at all.
   const seesVendors = staff || owner || me.role === "vendor";
 
-  // Narrow at the source for residents so their own tickets are never truncated
-  // away by the portfolio-wide display cap.
+  // Narrow at the source for residents, contractors and owners so their own
+  // tickets are never truncated away by the portfolio-wide display cap.
+  const myVendor = me.role === "vendor" ? me.entity?.vendorId : null;
   const scope = {
+    ...(isScopedOwner(me) ? { propertyIds: me.entity?.propertyIds || [] } : {}),
+    ...(myVendor != null ? { vendorId: myVendor } : {}),
     ...(me.role === "resident" && me.entity?.tenantId != null ? { residentId: me.entity.tenantId } : {}),
     withVendors: seesVendors,
   };
@@ -51,7 +57,12 @@ export async function GET(request) {
   //
   // Inspections come from the durable store, not the mock one behind buildium(me):
   // the mock returns two invented reports ("812 Market St, by Marcus J.") that
-  // an owner would read as a real record of their own property.
+  // an owner would read as a real record of their own property. If that store or
+  // the checklists can't be read, the rest still loads without them, and
+  // `unavailable` names them so the screens don't say there are none. An owner's
+  // are picked out by property below, so theirs reaches further back.
+  const unavailable = [];
+  const orNone = (what) => (e) => { console.error(`[bootstrap] ${what} unavailable:`, e?.message || e); unavailable.push(what); return []; };
   const [allOrders, vendors, properties, balances, inspections, templates, myBalance, myOwnerBalance] = await Promise.all([
     me.role === "applicant" ? [] : b.listOrders(scope),
     // The roster only exists to put a name to an assignment, so roles that
@@ -59,8 +70,8 @@ export async function GET(request) {
     seesVendors ? b.listVendors() : [],
     portfolio ? b.listProperties() : [],
     portfolio && !live ? b.listBalances() : [],
-    portfolio ? listDurableInspections() : [],
-    staff ? listDurableTemplates() : [],
+    portfolio && me.demo ? b.listInspections() : portfolio ? listDurableInspections(owner ? { limit: 1000 } : {}).catch(orNone("inspections")) : [],
+    staff ? listDurableTemplates().catch(orNone("templates")) : [],
     // A resident's own balance. Their unit and address are already in the
     // header, so the lease card can show what they actually owe instead of
     // repeating the unit number back at them.
@@ -85,7 +96,7 @@ export async function GET(request) {
   let orders;
   if (staff) orders = allOrders;
   else if (owner) orders = own ? allOrders.filter((o) => inScope(own, o.propertyId)) : allOrders;
-  else if (me.role === "vendor") orders = allOrders.filter((o) => o.vendorId === me.entity?.vendorId);
+  else if (me.role === "vendor") orders = myVendor == null ? [] : allOrders.filter((o) => o.vendorId === myVendor);
   else if (me.role === "resident") {
     // Prefer the stable Buildium tenant id. Name matching exists only for the
     // mock data, whose records carry no id. In live mode a resident with no
@@ -106,7 +117,10 @@ export async function GET(request) {
   // unreachable the orders still load, just without their pictures, and the
   // failure is logged rather than hidden.
   if (orders.length) {
-    try { orders = mergeAttachments(orders, await attachmentsFor(orders.map((o) => o.id))); }
+    // 200 at a time, because the ids travel in the web address.
+    const ids = orders.map((o) => o.id);
+    const blocks = Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, i * 200 + 200));
+    try { orders = mergeAttachments(orders, new Map((await Promise.all(blocks.map(attachmentsFor))).flatMap((m) => [...m]))); }
     catch (e) { console.error("[bootstrap] order attachments unavailable:", e?.message || e); }
   }
 
@@ -144,6 +158,9 @@ export async function GET(request) {
     applicationsEnabled: !live,
     inspections: staff || owner ? scopedInspections : [],
     templates: staff ? templates : [],
+    // "inspections" or "templates" when that read failed and the list above is
+    // empty for that reason.
+    unavailable,
     // The seeded message threads are demo fiction. Serving them alongside real
     // Buildium data would tell a real resident a vendor is arriving at their unit.
     // There is no message backend yet, so live mode gets an honest empty inbox.

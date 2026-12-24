@@ -13,6 +13,7 @@ import { NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { geocodeAll, mapsConfigured } from "@/lib/geocode";
+import { ownerScope, inScope } from "@/lib/ownerScope";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -30,7 +31,9 @@ export async function GET(request) {
   }
 
   try {
-    const props = await buildium(me).listProperties();
+    const all = await buildium(me).listProperties();
+    const own = await ownerScope(me, all);
+    const props = own ? all.filter((p) => inScope(own, p.id)) : all;
     const busy = props
       .filter((p) => (p.openOrders || 0) > 0)
       .sort((a, b) => (b.urgentOrders || 0) - (a.urgentOrders || 0) || (b.openOrders || 0) - (a.openOrders || 0))

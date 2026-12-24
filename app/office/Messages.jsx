@@ -21,13 +21,15 @@ export function Thread({ id, at, peek, aim, guard, onChange, tools, focusRef }) 
   const [t, setT] = useState(null);
   const [text, setText] = useState(keep[key] || "");
   const [error, setError] = useState("");
+  const [missed, setMissed] = useState(""); // it didn't load, which the next load that works puts right
   const busy = flying.includes(key); // also when he left while it was going out and came back
   const here = useRef(false);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const end = useRef(null);
   const low = useRef(true); // at the newest message, and not reading further up
   const box = useRef(null);
-  const load = useCallback(() => call(`/api/messages/thread?conversation=${id}${looked ? "" : "&peek=1"}`).then(setT).catch((e) => setError(e.message)), [id, looked]);
+  const load = useCallback(() => call(`/api/messages/thread?conversation=${id}${looked ? "" : "&peek=1"}`).then((d) => { setT(d); setMissed(""); }).catch((e) => setMissed(e.message)), [id, looked]);
+  const retry = () => { setMissed(""); load(); };
   useEffect(() => { load(); }, [load, at]);
   const settled = useSettled(Boolean(t));
   useEffect(() => {
@@ -51,7 +53,7 @@ export function Thread({ id, at, peek, aim, guard, onChange, tools, focusRef }) 
     try { await fly(key, async () => { await call("/api/messages", { conversation: id, id: tries[id], body: text }); delete tries[id]; delete keep[key]; }); onChange(); }
     catch (x) { if (here.current) setError(x.message); else tell(`Your answer to ${t.conversation.title} may not have gone out. ${x.message}`, null, true); }
   };
-  if (!t) return <p className="of-empty" role="status">{error || "Opening"}</p>;
+  if (!t) return missed ? <div className="of-empty" role="status"><p>{missed}</p><button className="of-btn" onClick={retry}>Try again</button></div> : <p className="of-empty" role="status">Opening</p>;
   return (
     <article className="of-item talk" data-s="messages" onPointerDownCapture={look} onKeyDownCapture={look} onWheelCapture={look}>
       <Head mark={{ name: t.conversation.title }} title={t.conversation.title} sub={t.conversation.sub} tools={tools} focusRef={focusRef} />
@@ -64,6 +66,7 @@ export function Thread({ id, at, peek, aim, guard, onChange, tools, focusRef }) 
             </div>
           ))}
         </div>
+        {missed && <p className="late" role="alert">New messages here didn&apos;t load. {missed} <button className="of-link" onClick={retry}>Try again</button></p>}
         {t.conversation.closed ? <p className="soft">{t.conversation.closed}</p> : (
           <form onSubmit={send}>
             <label className="of-reply">Answer {t.conversation.title}<textarea ref={box} rows={3} maxLength={2000} readOnly={busy} value={text} onChange={(e) => { setText(e.target.value); if (e.target.value) keep[key] = e.target.value; else delete keep[key]; delete tries[id]; }} /></label>
@@ -84,7 +87,7 @@ export const Alert = ({ a, title = a.title, tools, focusRef }) => (
 );
 
 export default function Messages({ feed, focus, onChange }) {
-  const { wide, keep, places, go } = useOffice();
+  const { wide, keep, places, go, move, sheet } = useOffice();
   const place = (places.messages ||= {});
   const [open, setOpen] = useState(focus || place.pick || null);
   const [chosen, setChosen] = useState(focus || null); // opened by him, and not just first in the list
@@ -95,6 +98,12 @@ export default function Messages({ feed, focus, onChange }) {
   const has = (id) => feed.chats.some((c) => c.id === id) || feed.alerts.some((a) => `alert:${a.id}` === id);
   const cur = has(open) ? open : (feed.chats[0]?.id ?? (feed.alerts[0] && `alert:${feed.alerts[0].id}`));
   useEffect(() => { if (wide && cur) { place.pick = cur; if (cur !== open) setOpen(cur); } }); // it stays put when something newer comes in
+  // The window got too narrow for two panes. See List in parts.jsx.
+  const roomy = useRef(wide);
+  useEffect(() => {
+    const narrowed = roomy.current && !wide; roomy.current = wide;
+    if (narrowed && !sheet && cur && cur !== focus && (focus || keep[`chat:${cur}`])) move("messages", null, cur);
+  }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
   const show = (id) => { if (wide) { setOpen(id); setChosen(id); } else go("messages", null, id); };
   const item = wide ? cur : focus && has(focus) ? focus : null;
   const alert = feed.alerts.find((a) => `alert:${a.id}` === item);

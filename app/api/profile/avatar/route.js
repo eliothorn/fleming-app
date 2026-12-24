@@ -14,7 +14,9 @@ import { isSupabaseConfigured } from "@/lib/env";
 import { getAdminSupabase } from "@/lib/auth/supabase";
 
 const BUCKET = "fleming-photos";
-const MAX_BYTES = 8 * 1024 * 1024;
+// Vercel refuses bodies over 4.5MB before this code runs. The phone shrinks the
+// picture first; this is for one it couldn't. Same limit as app/api/photos.
+const MAX_BYTES = 4 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 
 export const maxDuration = 60;
@@ -39,7 +41,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "No photo was included." }, { status: 400 });
   }
   if (file.size > MAX_BYTES) {
-    return NextResponse.json({ error: "That photo is larger than 8MB — most phones can shrink it." }, { status: 413 });
+    return NextResponse.json({ error: "That photo is too large. Please choose a smaller one." }, { status: 413 });
   }
   const type = file.type || "image/jpeg";
   if (!ALLOWED.includes(type)) {

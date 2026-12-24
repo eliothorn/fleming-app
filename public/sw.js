@@ -5,10 +5,13 @@
 // resident seeing a stale rent figure or an employee seeing a stale work-order
 // status is worse than seeing an honest offline message. Only the app shell and
 // static assets are cached.
-const CACHE = "fleming-shell-v3";
-const SHELL = ["/", "/login", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/office-offline.html"];
+const CACHE = "fleming-shell-v4";
+const SHELL = ["/offline.html", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/office-offline.html"];
 // The office dashboard is its own program and never falls back to the app.
 const isOffice = (path) => path === "/office" || path.startsWith("/office/");
+// The only things kept. Next asks for whole pages without it being a navigation
+// (/office?_rsc=...), and those have the name of whoever is signed in in them.
+const isAsset = (path) => /^\/_next\/(static|image)/.test(path) || /\.(png|jpe?g|svg|ico|webp|woff2?|webmanifest)$/.test(path);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -40,10 +43,12 @@ self.addEventListener("fetch", (event) => {
       return;
     }
     event.respondWith(
-      fetch(request).catch(() => caches.match(request).then((r) => r || caches.match("/")))
+      fetch(request).catch(() => caches.match(request).then((r) => r || caches.match("/offline.html")))
     );
     return;
   }
+
+  if (!isAsset(url.pathname)) return;
 
   // Static assets: serve from cache, refresh in the background.
   event.respondWith(

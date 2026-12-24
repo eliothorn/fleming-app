@@ -17,8 +17,9 @@ export const dollars = (n) => money(n).replace(/\.00$/, "");
 // A moment, the way you'd say it: "9:42 AM" today, "Dec 20, 9:42 AM" before that.
 export const clock = (at) => {
   if (!at) return "";
-  const d = new Date(at); const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  const d = new Date(at); const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+  const day = eastern(d).date;
+  return day === eastern().date ? time : `${shorter(day)}, ${time}`;
 };
 // The same at the edge of a row: the time today, only the day before that.
 export const brief = (at) => (at ? clock(at).split(", ")[0] : "");
@@ -175,20 +176,24 @@ export const useThere = (place, id, heading) => {
 };
 
 // ── What opens at the right ──
+// Whether words typed earlier belong to this letter. An offer that was started isn't
+// the start of a follow-up. A W-9 letter is still the same letter when Buildium
+// changes what's missing, and it says so when it's opened.
+export const started = (words, m) => Boolean(words) && (!m || m.kind !== "renewal" || !words.label || words.label === m.label);
 // The heading, what's known, what can be done, and the letter ready to go.
 // `aim` goes up each time a button asks for the letter itself.
 export function Record({ s, mark, tag, title, sub, note, facts = [], tools, buttons, letter, mailed, aim = 0, onLeave, focusRef, children }) {
   const { wide, keep, write, again, sheet } = useOffice();
   const key = letter && `${letter.kind}:${letter.refId}`;
   const slot = letter && slotOf(letter);
-  const [open, setOpen] = useState(!mailed || Boolean(keep[slot]));
+  const [open, setOpen] = useState(!mailed || started(keep[slot], letter));
   const was = useRef(Boolean(mailed));
   useEffect(() => { if (was.current !== Boolean(mailed)) { was.current = Boolean(mailed); setOpen(!mailed); } }, [mailed]);
   // Somebody who was emailed before is emailed again: sending closes the letter
   // the same way, and Undo opens it with his words back in it.
   const turn = again[key] || 0;
   const seen = useRef(turn);
-  useEffect(() => { if (seen.current !== turn) { seen.current = turn; setOpen(!mailed || Boolean(keep[slot])); } }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (seen.current !== turn) { seen.current = turn; setOpen(!mailed || started(keep[slot], letter)); } }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [asked, setAsked] = useState(0);
   useEffect(() => { if (aim) setOpen(true); }, [aim]);
   const known = facts.filter((d) => d && d[1] != null && d[1] !== "" && d[1] !== false);
@@ -198,6 +203,13 @@ export function Record({ s, mark, tag, title, sub, note, facts = [], tools, butt
   const writing = Boolean(letter) && wide && open && sheet !== slot;
   const wrote = useRef(writing);
   useEffect(() => { if (wrote.current && !writing && lost()) focusRef?.current?.focus({ preventScroll: true }); wrote.current = writing; }, [writing, focusRef]);
+  // When a letter closes, the buttons under it slide to where Send was. They wait
+  // a second, so a slow second press on Send does nothing.
+  const up = Boolean(letter) && (writing || sheet === slot);
+  const wasUp = useRef(up);
+  const [calm, setCalm] = useState(false);
+  useEffect(() => { if (wasUp.current && !up) setCalm(true); wasUp.current = up; }, [up]);
+  useEffect(() => { if (!calm) return undefined; const t = setTimeout(() => setCalm(false), 1000); return () => clearTimeout(t); }, [calm]);
   return (
     <article className={`of-item${writing ? "" : " short"}`} data-s={s}>
       <Head {...{ mark, title, sub, tools, focusRef }} tag={tag} />
@@ -214,7 +226,7 @@ export function Record({ s, mark, tag, title, sub, note, facts = [], tools, butt
             {mailed && <Pair k="Emailed" v={`${dayOf(mailed.at)}${mailed.by ? ` by ${mailed.by}` : ""}`} />}
             {rest.map(([k, v]) => <Pair key={k} k={k} v={v} />)}
           </dl>}
-          {buttons && <div className="row">{buttons}</div>}
+          {buttons && <div className="row" inert={calm ? "" : undefined}>{buttons}</div>}
           {children}
         </div>}
       </div>
@@ -241,7 +253,7 @@ export const Pair = ({ k, v }) => <div className={LONG.test(k) || k.length > 18 
 // A filter's `was` holds names it had in older addresses. `row` says what a row
 // shows and `card` what opens. `lead` is a first row that isn't one of the rows.
 export function List({ rows, label, heads, name, back, row, card, filters, first, focus, pick, letter, kind, refOf = (r) => r.id, doneLabel, extra, log, onDone, empty = "Nothing here right now.", all, head, tail, lead }) {
-  const { wide, places, keep, write, go } = useOffice();
+  const { wide, places, keep, write, go, move, sheet } = useOffice();
   const place = (places[name] ||= {});
   const isDone = (r) => Boolean(kind && log.done.has(`${kind}:${refOf(r)}`));
   const target = focus && rows.find((r) => String(r.id) === String(focus));
@@ -295,6 +307,18 @@ export function List({ rows, label, heads, name, back, row, card, filters, first
   }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   // The first row was dealt with, so the list itself is next.
   useEffect(() => { if (lead?.passed) { after.current = true; setOpen(null); } }, [lead?.passed]);
+  // The last one taken off was put back, so there's nothing left to look at there.
+  useEffect(() => { if (showDone && !finished.length) { after.current = true; setShowDone(false); setOpen(null); } }, [showDone, finished.length]);
+  // The window got too narrow for two panes. The one he was on stays in view when
+  // the address still has an older one, or when he'd started writing to it.
+  // A letter that fills the screen stays, and so does the address under it.
+  const roomy = useRef(wide);
+  useEffect(() => {
+    const narrowed = roomy.current && !wide; roomy.current = wide;
+    if (!narrowed || sheet || String(open) === String(focus)) return;
+    const row = rows.find((r) => r.id === open);
+    if (focus || typed(row)) move(name.split("-")[0], first, row?.id);
+  }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (k) => { setShowDone(false); setLimit(25); setOpen(null); pick(k); };
   const show = (id, by) => {
     gone.current = null; after.current = false; delete guard.current[id];
@@ -328,7 +352,7 @@ export function List({ rows, label, heads, name, back, row, card, filters, first
                       <div>
                         <span className="nm"><button className="of-name" data-pick="" aria-current={on || undefined} onClick={() => openRow(r)}>{x.name}</button>{x.tag}</span>
                         {x.line && <small>{x.line}</small>}
-                        {kind && keep[`${kind}:${refOf(r)}`] ? <small className="mine">You started this email. It hasn&apos;t been sent.</small> : mailed && <small className="sent"><Icon name="check" size={16} />Emailed {dayOf(mailed.at)}</small>}
+                        {kind && started(keep[`${kind}:${refOf(r)}`], ask) ? <small className="mine">You started this email. It hasn&apos;t been sent.</small> : mailed && <small className="sent"><Icon name="check" size={16} />Emailed {dayOf(mailed.at)}</small>}
                       </div>
                     </td>
                     <td className="edge">{x.edge}{x.under && <small>{x.under}</small>}</td>
@@ -397,13 +421,12 @@ export const slotOf = (m) => (m.failed ? `failed:${m.failed}` : `${m.kind}:${m.r
 // Whether Buildium says something else now than when the words were started.
 const differs = (was, now) => Boolean(was) && ["to", "subject", "text"].some((k) => was[k] !== now[k]);
 export function Compose({ mail: given, stray, modal, aim, onClose, onLeave, onSent }) {
-  const { me, keep, flying, sendLetter, tell } = useOffice();
+  const { me, keep, flying, sendLetter, tell, redraw } = useOffice();
   const box = useRef(null);
   const [mail, setMail] = useState(given);
   const key = `${mail.kind}:${mail.refId}`;
-  // An offer that was started isn't the start of a follow-up.
   const slot = slotOf(mail);
-  const [had, setHad] = useState(() => { const x = keep[slot]; return x && (!x.label || x.label === mail.label) ? x : undefined; });
+  const [had, setHad] = useState(() => { const x = keep[slot]; return started(x, mail) ? x : undefined; });
   const [fresh, setFresh] = useState(() => plain(given));
   const [form, setForm] = useState(() => { const { was, label, ...words } = had || {}; return { ...fresh, ...words }; });
   const was = useRef(had ? had.was : fresh); // the letter as it stood when he started on it
@@ -420,7 +443,7 @@ export function Compose({ mail: given, stray, modal, aim, onClose, onLeave, onSe
   useEffect(() => { if (!wait) return undefined; const t = setTimeout(() => setWait(0), 1000); return () => clearTimeout(t); }, [wait]);
   // It stays open while the lists are checked, so a new address or a different
   // letter for this person shows here too. What he typed is never replaced.
-  const adopt = () => { const next = plain(given); setMail(given); setFresh(next); setForm(next); setHad(undefined); was.current = next; setChanged(false); setError(""); delete keep[slot]; setWait((n) => n + 1); };
+  const adopt = () => { const next = plain(given); setMail(given); setFresh(next); setForm(next); setHad(undefined); was.current = next; setChanged(false); setError(""); delete keep[slot]; setWait((n) => n + 1); redraw(); };
   const facts = JSON.stringify([given.label, given.to, given.subject, given.text, given.rent]);
   const showing = useRef(facts);
   useEffect(() => {
@@ -471,7 +494,7 @@ export function Compose({ mail: given, stray, modal, aim, onClose, onLeave, onSe
         <h3 id="of-mail-title"><Icon name="email" size={19} />{mail.heading || "Email"} to {mail.title}</h3>
         {stray && <p className="of-note late" role="status">{STRAY}</p>}
         {changed && !stray && <p className="of-note late" role="status">Buildium changed after you started this{given.to && given.to !== to ? `, and their email there is now ${given.to}` : ""}. Check it before you send it. <button type="button" className="of-link" onClick={adopt}>Start over</button></p>}
-        {had && !changed && !stray && <p className="of-note">This is the one you started earlier. <button type="button" className="of-link" onClick={() => change(fresh)}>Start over</button></p>}
+        {had && !changed && !stray && <p className="of-note">This is the one you started earlier. <button type="button" className="of-link" onClick={adopt}>Start over</button></p>}
         {asksRent && (
           <label className="rent">New rent a month
             <span><input inputMode="decimal" autoComplete="off" value={rent} onChange={(e) => setRent(e.target.value)} placeholder="$" />{mail.rent > 0 && <span className="soft">Now {dollars(mail.rent)}</span>}</span>

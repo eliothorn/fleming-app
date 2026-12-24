@@ -7,6 +7,7 @@ import { Back, Chips, Head, ListHead, Mark, Panes, Pill, brief, call, clock, plu
 const WAITING = ["waiting", "ready"];
 const ENDED = { sending: "Sending", sent: "Sent", answered: "Answered in Gmail", done: "Handled" };
 const WRITTEN_FOR = 4 * 864e5; // lib/office/mail/box.js leaves older ones alone
+const BOUNCE = /^(mailer-daemon|postmaster)@/i; // lib/office/mail/box.js keeps these on the list
 const RANK = { urgent: 0, today: 1, normal: 2, low: 3 };
 const isWaiting = (m) => WAITING.includes(m.status);
 const isUrgent = (m) => m.urgency === "urgent" || m.category === "emergency";
@@ -43,7 +44,13 @@ export function Letter({ m, tools, onSend, onAct, focusRef, inside }) {
   // same spot must not send that one too.
   const settled = useSettled();
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  useEffect(() => { setText((t) => t || m.reply || ""); }, [m.reply]);
+  // The reply can change while the email is open. What he typed himself stays.
+  const was = useRef(m.reply);
+  useEffect(() => {
+    if (was.current === m.reply) return;
+    was.current = m.reply; setChecked(false);
+    if (keep[key] === undefined) setText(m.reply || "");
+  }, [m.reply, keep, key]);
   const n = m.notes || {};
   const isOpen = isWaiting(m);
   const type = (value) => { setText(value); if (value === (m.reply || "")) delete keep[key]; else keep[key] = value; };
@@ -89,10 +96,11 @@ export function Letter({ m, tools, onSend, onAct, focusRef, inside }) {
             {m.link && <a className="of-btn main" href={m.link} target="_blank" rel="noreferrer">Open in Gmail</a>}
             <button className="of-btn" disabled={Boolean(busy)} onClick={() => run("handled", () => onAct("handled", m))}>Handled</button>
           </div> : isOpen ? <>
-            {!m.reply && <p className="of-note">{m.started ? "There's already a draft for this one in Gmail, so nothing was written here." : m.stuck ? "This one couldn't be written for you, so you'll need to write it." : claude.problem || Date.parse(m.received_at) < Date.now() - WRITTEN_FOR ? "No reply is being written for this one right now. You can write your own here." : claude.ready ? "The reply is being written. You can also write your own." : "Replies start being written once the Claude key is added. You can write your own here."}</p>}
+            {!m.reply && <p className="of-note">{m.started ? "There's already a draft for this one in Gmail, so nothing was written here." : m.stuck && BOUNCE.test(m.from_email) ? "This may mean an email of yours didn't arrive. Read it to see which one, then press No reply needed." : m.stuck ? "This one couldn't be written for you, so you'll need to write it." : claude.problem || Date.parse(m.received_at) < Date.now() - WRITTEN_FOR ? "No reply is being written for this one right now. You can write your own here." : claude.ready ? "The reply is being written. You can also write your own." : "Replies start being written once the Claude key is added. You can write your own here."}</p>}
             <div className="of-answer">
               <div className="over">
               <label className="of-reply"><span>Your reply</span><textarea value={text} onChange={(e) => type(e.target.value)} rows={Math.min(22, Math.max(8, 1 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0)))} /></label>
+              {n.movedText && text.trim() !== n.movedText.trim() && <><p className="of-label">What you wrote before they wrote again</p><div className="of-body-text sunk">{n.movedText}</div></>}
               {facts}
               </div>
               <div className="foot" ref={whole}>
@@ -125,7 +133,7 @@ export function Letter({ m, tools, onSend, onAct, focusRef, inside }) {
 const Fact = ({ k, children }) => <div><dt>{k}</dt><dd>{children}</dd></div>;
 
 export function Email({ focus, first, pick, move, onSend, onAct }) {
-  const { wide, places, desk, keep, again, go } = useOffice();
+  const { wide, places, desk, keep, again, go, sheet } = useOffice();
   const place = (places.email ||= {});
   const sorted = useMemo(() => [...desk.mail].sort((a, b) => (isWaiting(a) && isWaiting(b) ? (RANK[a.urgency] ?? 2) - (RANK[b.urgency] ?? 2) : 0) || b.received_at.localeCompare(a.received_at)), [desk.mail]);
   const queue = sorted.filter(isWaiting);
@@ -139,7 +147,10 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
   // With nothing chosen the first one is open. It stays open when newer email
   // comes in above it, and while there's something typed in it.
   const kept = desk.mail.find((x) => x.id === held && (shown.includes(x) || (filter === "open" && keep[`mail:${x.id}`]?.trim())));
-  const m = chosen || (wide ? kept || shown[0] : null);
+  // Sent here for one that's been cleaned up since. Another one in its place would
+  // look like the one he asked for.
+  const lost = focus && !chosen ? "That email isn't here any more." : "";
+  const m = chosen || (wide && !lost ? kept || shown[0] : null);
   useEffect(() => { if (wide && m) { place.pick = m.id; if (held !== m.id) setHeld(m.id); } });
   // One that opened by itself, or in place of the list, puts the keyboard on its heading.
   const user = useRef(false);
@@ -155,7 +166,7 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
   const roomy = useRef(wide);
   useEffect(() => {
     const narrowed = roomy.current && !wide; roomy.current = wide;
-    if (narrowed && !chosen && held && keep[`mail:${held}`]?.trim()) move("email", first, held);
+    if (narrowed && !sheet && !chosen && held && keep[`mail:${held}`]?.trim()) move("email", first, held);
   }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once it's dealt with the next one opens.
@@ -172,7 +183,7 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
   const step = (by) => move("email", first, shown[at + by].id);
 
   return (
-    <Panes place={place} icon="email" open={Boolean(chosen)} back={<Back to="Email" onClick={() => go("email", first, null, true)}>
+    <Panes place={place} icon="email" open={Boolean(chosen)} blank={lost || undefined} back={<Back to="Email" onClick={() => go("email", first, null, true)}>
         {at >= 0 && shown.length > 1 && <span className="turn">
           <span>{at + 1} of {shown.length}</span>
           <button className="of-btn" disabled={at === 0} onClick={() => step(-1)}>Previous</button>
@@ -182,6 +193,7 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
       list={<>
         <ListHead icon="email" title="Email" />
         <Chips items={[{ k: "open", label: "To answer", n: queue.length }, { k: "handled", label: "Handled" }]} active={filter} pick={pick} />
+        {lost && !wide && <p className="of-intro" role="status">{lost}</p>}
         {!shown.length && <div className="of-empty"><p>{filter === "open" ? "No email is waiting for an answer." : "Nothing yet."}</p>{filter === "open" && <button className="of-btn" onClick={() => go("today")}>Back to To-do</button>}</div>}
         {shown.length > 0 && <ul className="of-panel of-mails">
           {shown.map((x) => {
@@ -223,15 +235,23 @@ const BADGE = { on: ["green", "On"], quiet: ["red", "Stopped"], off: ["amber", "
 function Account({ box, onChange }) {
   const [script, setScript] = useState("");
   const [copied, setCopied] = useState(false);
+  const [calendar, setCalendar] = useState(Boolean(box.calendar));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(""); // Remove was pressed, and it asks first
+  const { tell } = useOffice();
   const [open, setOpen] = useState(box.state === "off" && !box.through);
   const copy = async (text) => { try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); } };
   const make = async () => {
     setBusy(true); setError("");
-    try { const { script: s } = await call("/api/office/mail", { do: "connect", address: box.address }); setScript(s); await copy(s); onChange(); }
+    try { const { script: s } = await call("/api/office/mail", { do: "connect", address: box.address, calendar }); setScript(s); await copy(s); onChange(); }
     catch (e) { setError(e.message); }
     setBusy(false);
+  };
+  const remove = async () => {
+    setLeaving("busy");
+    try { await call("/api/office/mail", { do: "disconnect", address: box.address }); tell(`${box.address} was removed from the dashboard.`); onChange(); }
+    catch (e) { tell(e.message, null, true); setLeaving("ask"); }
   };
   return (
     <div className="of-off">
@@ -240,6 +260,7 @@ function Account({ box, onChange }) {
       {!open ? <button className="of-link" onClick={() => setOpen(true)}>{box.state === "on" ? "Set it up again" : box.through ? "Set it up separately" : "Show the steps"}</button> : (
         <ol className="of-steps">
           <li>
+            <label className="of-tick"><input type="checkbox" checked={calendar} onChange={(e) => { setCalendar(e.target.checked); setScript(""); setCopied(false); }} /> Use this account&apos;s calendar for appointments</label>
             <button className="of-btn" disabled={busy} onClick={make}>{busy ? "Getting it" : script ? "Copy a new script" : "Copy the script"}</button>
             {copied && <span role="status"> Copied.</span>}
             {box.state !== "off" && !script && <span className="soft"> The one in there now stops working when you do this.</span>}
@@ -249,9 +270,17 @@ function Account({ box, onChange }) {
           <li><a href={`https://script.google.com/create?authuser=${encodeURIComponent(box.address)}`} target="_blank" rel="noreferrer">Open a new Google script</a>. The picture at the top right has to be {box.address}. If it isn&apos;t, click it and switch.</li>
           <li>Click in the code box, select everything, delete it and paste. Then click the disk icon to save.</li>
           <li>In the menu next to Debug, choose <b>setup</b> and click <b>Run</b>.</li>
-          <li>Google asks for permission. Click Review permissions, pick {box.address} and click Allow. If it says the app isn&apos;t verified, click Advanced and then the &quot;Go to&quot; link. That warning is there because the script is your own and not from the app store.</li>
-          <li>When the box at the bottom says &quot;Connected&quot;, you can close the page. It takes a minute or so, and this page will say it&apos;s connected too.</li>
+          <li>Google asks for permission. Click <b>Review permissions</b> and pick {box.address}. If it says the app isn&apos;t verified, click <b>Advanced</b> and then the &quot;Go to&quot; link. That warning is there because the script is your own and not from the app store.</li>
+          <li>Google then lists what the script may do. Tick <b>Select all</b> and click <b>Continue</b>. If there&apos;s nothing to tick, just click <b>Continue</b> or <b>Allow</b>.</li>
+          <li>When the box at the bottom says &quot;Connected&quot;, you can close the page. It takes a minute or so, and this page will say it&apos;s connected too. If &quot;Connected&quot; doesn&apos;t show up, click <b>Run</b> again.</li>
         </ol>
+      )}
+      {!leaving ? <div><button className="of-link" onClick={() => setLeaving("ask")}>Remove this account</button></div> : (
+        <div className="of-ask">
+          <p>Remove {box.address}? Its email and the replies written for it leave this dashboard. Nothing is deleted from Gmail.</p>
+          <button className="of-btn main" disabled={leaving === "busy"} onClick={remove}>{leaving === "busy" ? "Removing" : "Yes, remove it"}</button>
+          <button className="of-btn" disabled={leaving === "busy"} onClick={() => setLeaving("")}>Cancel</button>
+        </div>
       )}
     </div>
   );
@@ -267,7 +296,7 @@ function Question({ q, keep, onSaved }) {
   };
   return (
     <div className="of-q">
-      <label>{q.question}<textarea rows={2} maxLength={800} value={text} onChange={(e) => { setText(e.target.value); keep[key] = e.target.value; setState(""); }} /></label>
+      <label>{q.question}<textarea rows={2} maxLength={800} readOnly={state === "Saving"} value={text} onChange={(e) => { setText(e.target.value); keep[key] = e.target.value; setState(""); }} /></label>
       <div className="row"><button className="of-btn" disabled={text.trim() === q.answer.trim() || state === "Saving"} onClick={save}>Save</button><span className="soft" role="status">{state}</span></div>
     </div>
   );
@@ -281,6 +310,9 @@ export function EmailSetup({ desk, keep, onChange, children }) {
   const left = desk.questions.filter((q) => !q.answer).length;
   const add = async (e) => {
     e.preventDefault(); setError("");
+    // Adding it a second time would make the script that's running in it stop.
+    const had = desk.boxes.find((b) => b.address === address.trim().toLowerCase());
+    if (had) { setError(had.state === "off" ? "That account is already in the list above. Its steps are under its name." : "That account is already connected. To make a new script for it, use the link under its name above."); return; }
     try { await call("/api/office/mail", { do: "connect", address, business, calendar }); setAddress(""); onChange(); } catch (x) { setError(x.message); }
   };
   return (

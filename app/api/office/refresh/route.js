@@ -6,7 +6,7 @@ import { forStaff, refuse } from "@/lib/office/staff";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-export const POST = forStaff(async (me, { part }) => {
+export const POST = forStaff(async (me, { part, fresh }) => {
   if (!PARTS.includes(part)) throw refuse("That isn't on this page.");
-  return { ...(await checkPart(me, part)), due: false };
+  return { ...(await checkPart(me, part, { fresh: fresh === true })), due: false };
 });

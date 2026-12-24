@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { isBuildiumLive } from "@/lib/env";
@@ -15,7 +16,7 @@ export async function PATCH(request, { params }) {
     return NextResponse.json({ error: "Not permitted to modify work orders." }, { status: 403 });
   }
 
-  const patch = await request.json().catch(() => ({}));
+  const patch = await bodyOf(request);
 
   // A contractor may only touch work that is actually theirs. Until now the id
   // came straight off the URL with no ownership check — harmless while updates
@@ -86,8 +87,8 @@ export async function PATCH(request, { params }) {
       return NextResponse.json({
         order,
         warning: savedRows
-          ? `Marked complete with ${savedRows} of ${savedRows + failedRows} photos. ${failedRows} didn't upload — call the office if they need the rest.`
-          : "The job was marked complete, but the photos and note didn't save. Please try submitting them again.",
+          ? `Marked complete with ${savedRows} of ${savedRows + failedRows} photos. ${failedRows} didn't save. Call the office if they need the rest.`
+          : "Your photos and note didn't save. Please submit them again.",
       });
     }
 

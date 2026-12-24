@@ -9,6 +9,7 @@
 // omitted rather than estimated — an owner acting on an invented occupancy
 // number is worse than an owner having to ring the office.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { buildium } from "@/lib/buildium";
 import { listInspections } from "@/lib/inspections";
@@ -51,7 +52,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Email isn't configured, so nothing was sent." }, { status: 503 });
   }
 
-  const { propertyId, note } = await request.json().catch(() => ({}));
+  const { propertyId, note } = await bodyOf(request);
   if (propertyId == null) return NextResponse.json({ error: "Choose a property first." }, { status: 400 });
 
   const b = buildium(me);
@@ -67,13 +68,17 @@ export async function POST(request) {
     );
   }
 
-  const orders = await b.listOrders({ withVendors: true });
-  const mine = orders.filter((o) => o.address === property.name);
-  const open = mine.filter((o) => o.status !== "done");
+  // Every open job at this one property. The urgent count comes from the same
+  // list, so the two can't contradict each other.
+  const orders = await b.listOrders({ withVendors: true, propertyIds: [property.id] });
+  const open = orders.filter((o) => o.status !== "done");
+  const urgent = open.filter((o) => o.status === "urgent").length;
   const vendors = await b.listVendors();
   const vname = (id) => vendors.find((v) => v.id === id)?.name || null;
 
-  const inspections = (await listInspections()).filter(
+  // null when they can't be read, and then the email leaves the line out.
+  const all = await listInspections({ limit: 1000 }).catch((e) => { console.error("[owner report] inspections:", e?.message || e); return null; });
+  const inspections = all && all.filter(
     (i) => String(i.property || "").trim().toLowerCase() === String(property.name).trim().toLowerCase()
   );
 
@@ -95,8 +100,8 @@ export async function POST(request) {
       row("Units", `${property.occupied}/${property.units} occupied`) +
       (property.monthlyRev && property.monthlyRev !== "—" ? row("Monthly rent roll", esc(property.monthlyRev)) : "") +
       row("Open work orders", String(open.length)) +
-      (property.urgentOrders ? row("Marked urgent", String(property.urgentOrders)) : "") +
-      row("Inspections on file", String(inspections.length)) +
+      (urgent ? row("Marked urgent", String(urgent)) : "") +
+      (inspections ? row("Inspections on file", String(inspections.length)) : "") +
       (open.length
         ? `<div style="font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#8A93A5;margin:16px 0 8px;">Open work${open.length > 12 ? ` — showing 12 of ${open.length}` : ""}</div>${jobHtml}`
         : `<div style="font-size:13.5px;color:#15803D;font-weight:600;margin:14px 0 4px;">No open work orders at this property.</div>`),

@@ -11,12 +11,14 @@
 // for an owner to open the mail over a weekend, short enough that a forwarded
 // message stops working.
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { getServerUser } from "@/lib/auth/session";
 import { getInspection } from "@/lib/inspections";
 import { getAdminSupabase } from "@/lib/auth/supabase";
 import { buildium } from "@/lib/buildium";
 import { isOwnerOnInspectionReport } from "@/lib/env";
 import { sendEmail, wrap, row, emailConfigured } from "@/lib/notify";
+import { longDate } from "@/lib/office/letters";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -27,18 +29,24 @@ const LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// Saved as 2027-06-24, except when somebody typed the date in words.
+const day = (d) => esc(/^\d{4}-\d{2}-\d{2}/.test(d) ? longDate(d) : d);
+
 export async function POST(request, { params }) {
   const me = await getServerUser(request);
   if (!me) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (me.role !== "employee") return NextResponse.json({ error: "Employees only." }, { status: 403 });
+  if (me.demo) return NextResponse.json({ error: "This isn't available for a sample account." }, { status: 403 });
   if (!emailConfigured()) {
     return NextResponse.json({ error: "Email isn't configured, so the report can't be sent." }, { status: 503 });
   }
 
-  const report = await getInspection(params.id);
+  let report;
+  try { report = await getInspection(params.id); }
+  catch (e) { return NextResponse.json({ error: e.message }, { status: 502 }); }
   if (!report) return NextResponse.json({ error: "That report no longer exists." }, { status: 404 });
 
-  const body = await request.json().catch(() => ({}));
+  const body = await bodyOf(request);
 
   // Recipients: whatever the caller nominates, plus the office group address,
   // plus the property's owner when that is switched on.
@@ -98,11 +106,11 @@ export async function POST(request, { params }) {
 
   const html = wrap({
     heading: `Inspection — ${esc(report.property)}`,
-    intro: `${esc(report.scope || "Inspection")} carried out by ${esc(report.by || "the office")}${report.date ? ` on ${esc(report.date)}` : ""}.`,
+    intro: `${esc(report.scope || "Inspection")} carried out by ${esc(report.by || "the office")}${report.date ? ` on ${day(report.date)}` : ""}.`,
     bodyHtml:
       row("Passed", String(report.passed ?? passed.length)) +
       row("Flagged", String(report.failed ?? failed.length)) +
-      (report.nextDate ? row("Next inspection", esc(report.nextDate)) : "") +
+      (report.nextDate ? row("Next inspection", day(report.nextDate)) : "") +
       (failed.length
         ? `<div style="font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#B91C1C;margin:16px 0 8px;">Needs attention</div>${failed.map(itemHtml).join("")}`
         : `<div style="font-size:13.5px;color:#15803D;font-weight:600;margin:14px 0 8px;">Nothing was flagged on this inspection.</div>`) +

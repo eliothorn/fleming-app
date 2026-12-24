@@ -3,6 +3,7 @@
 // configured (real users have exactly one role, set by their Buildium record).
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { bodyOf } from "@/lib/body";
 import { isSupabaseConfigured } from "@/lib/env";
 import { devViewAs } from "@/lib/auth/devStore";
 import { SESSION_COOKIE } from "@/lib/auth/session";
@@ -11,7 +12,7 @@ export async function POST(request) {
   if (isSupabaseConfigured()) {
     return NextResponse.json({ error: "Role switching is disabled in live mode." }, { status: 403 });
   }
-  const { role } = await request.json().catch(() => ({}));
+  const { role } = await bodyOf(request);
   const result = devViewAs(role);
   if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
 
