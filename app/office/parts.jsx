@@ -199,7 +199,7 @@ export function Record({ s, mark, tag, title, sub, note, facts = [], tools, butt
           {lead.length > 0 && <dl>{lead.map(([k, v]) => <Pair key={k} k={k} v={v} />)}</dl>}
         </div>}
         {letter && (writing
-          ? <Compose key={`${key}${turn}`} mail={letter} aim={aim + asked} onLeave={onLeave} />
+          ? <Compose key={`${key}${turn}`} mail={letter} aim={aim + asked} onLeave={onLeave} onSent={() => setOpen(false)} />
           : <div className="of-write"><button className="of-btn main" onClick={() => { if (wide) { setOpen(true); setAsked((n) => n + 1); } else write(letter); }}>{letter.label}</button></div>)}
         {(rest.length > 0 || mailed || buttons || children) && <div className="of-more">
           {(rest.length > 0 || mailed) && <dl>
@@ -383,7 +383,7 @@ const OF = { renewal: "renewals", repair: "repairs", contractor: "contractors", 
 // leaving it loses nothing. Send waits a second in every letter, because a second
 // press on whatever opened it can land right there.
 const plain = (m) => ({ to: m.to || "", subject: m.subject, text: m.text, rent: "" });
-export function Compose({ mail: given, modal, aim, onClose, onLeave }) {
+export function Compose({ mail: given, modal, aim, onClose, onLeave, onSent }) {
   const { me, keep, flying, sendLetter, tell } = useOffice();
   const box = useRef(null);
   const [mail, setMail] = useState(given);
@@ -440,7 +440,7 @@ export function Compose({ mail: given, modal, aim, onClose, onLeave }) {
     e.preventDefault();
     if (busy || blanks || !settled) return;
     setError("");
-    try { await sendLetter(mail, form); }
+    try { await sendLetter(mail, form); onSent?.(); }
     catch (x) { if (here.current) setError(x.message); else tell(`Your email to ${to} may not have gone out. ${x.message}`, null, true); }
   };
   // Enter in a one-line box would send a half-finished letter.
