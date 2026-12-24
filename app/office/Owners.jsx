@@ -1,7 +1,6 @@
 "use client";
 // The quarterly check-in to owners: the market part once, then one email each.
 import { useEffect, useState } from "react";
-import { ownerCheckIn } from "@/lib/office/letters";
 import Icon from "./icons";
 import { Head, List, Mark, call, plural, useOffice, whole } from "./parts";
 import { owner } from "./records";
@@ -21,7 +20,10 @@ function Market({ checkin, keep, onChange, onType, alone, onApproved }) {
       const next = await call("/api/office/checkin", body);
       delete keep[key];
       // Letters he already changed get the new market part too, unless he rewrote that part himself.
-      for (const k of Object.keys(keep)) if (checkin.body && k.startsWith(`owner:${checkin.key}-`)) keep[k] = { ...keep[k], text: keep[k].text.replace(checkin.body, () => next.body) };
+      for (const k of Object.keys(keep)) if (checkin.body && k.startsWith(`owner:${checkin.key}-`)) {
+        const swap = (x) => x && { ...x, text: x.text.replace(checkin.body, () => next.body) };
+        keep[k] = { ...swap(keep[k]), was: swap(keep[k].was) };
+      }
       onChange(next); setText(next.body); if (what === "ok") { setAgain(false); onApproved?.(); }
     } catch (e) { setError(e.message); }
     setBusy("");
@@ -72,15 +74,15 @@ function SendAll({ letters, keep, run, onSend }) {
   );
 }
 
-export default function Owners({ owners, checkin, gmail, sample, log, first, focus, pick, run, head, onSendAll, onChange }) {
-  const { wide, me, keep, from } = useOffice();
+export default function Owners({ owners, write, checkin, gmail, sample, log, first, focus, pick, run, head, onSendAll, onChange }) {
+  const { wide, keep, from } = useOffice();
   const [passed, setPassed] = useState(0);
   const [, redraw] = useState(0);
   // Nothing goes out while the market part has changes he hasn't approved.
   const typed = keep[`market:${checkin.key}`];
   const ready = checkin.approved && (typed === undefined || typed.trim() === checkin.body.trim());
   const ref = (o) => `${checkin.key}-${o.id}`;
-  const build = (o) => ({ ...ownerCheckIn(o, me, { name: checkin.name, update: checkin.body }), kind: "owner", refId: ref(o), title: o.name, to: o.email, label: "Read and send", from });
+  const build = (o) => ({ ...write(o), from });
   const left = owners.filter((o) => o.email && !log.mailed.has(`owner:${ref(o)}`));
   const market = { checkin, keep, onChange, onType: () => redraw((x) => x + 1) };
   return (

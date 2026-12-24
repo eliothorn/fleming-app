@@ -152,7 +152,11 @@ export function Email({ focus, first, pick, move, onSend, onAct }) {
 
   useThere(place, wide ? null : chosen?.id, heading);
   // The window got too narrow for two panes. A reply he'd started stays in view.
-  useEffect(() => { if (!wide && !chosen && held && keep[`mail:${held}`]?.trim()) move("email", first, held); }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
+  const roomy = useRef(wide);
+  useEffect(() => {
+    const narrowed = roomy.current && !wide; roomy.current = wide;
+    if (narrowed && !chosen && held && keep[`mail:${held}`]?.trim()) move("email", first, held);
+  }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once it's dealt with the next one opens.
   const then = async (fn) => {

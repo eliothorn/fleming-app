@@ -12,8 +12,8 @@ const alertOf = (a) => ALERT[a.kind] || ["Alert", "", "bell"];
 const tries = {}; // the same id if Send is pressed again after a dropped connection
 // `at` is when the newest message came. `peek` is a conversation that opened by
 // itself, which isn't marked read until he does something with it.
-export function Thread({ id, at, peek, aim, onChange, tools, focusRef }) {
-  const { wide, keep, flying, fly } = useOffice();
+export function Thread({ id, at, peek, aim, guard, onChange, tools, focusRef }) {
+  const { wide, keep, flying, fly, tell } = useOffice();
   const key = `chat:${id}`;
   const [looked, setLooked] = useState(!peek);
   const look = () => setLooked(true);
@@ -22,32 +22,41 @@ export function Thread({ id, at, peek, aim, onChange, tools, focusRef }) {
   const [text, setText] = useState(keep[key] || "");
   const [error, setError] = useState("");
   const busy = flying.includes(key); // also when he left while it was going out and came back
+  const here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const end = useRef(null);
+  const low = useRef(true); // at the newest message, and not reading further up
   const box = useRef(null);
   const load = useCallback(() => call(`/api/messages/thread?conversation=${id}${looked ? "" : "&peek=1"}`).then(setT).catch((e) => setError(e.message)), [id, looked]);
   useEffect(() => { load(); }, [load, at]);
   const settled = useSettled(Boolean(t));
   useEffect(() => {
     if (!t) return;
-    if (aim) box.current?.focus(); else if (!wide && document.activeElement === document.body) focusRef?.current?.focus({ preventScroll: true });
+    if (aim) box.current?.focus(); else if ((!wide || guard) && document.activeElement === document.body) focusRef?.current?.focus({ preventScroll: true });
   }, [Boolean(t), aim]); // eslint-disable-line react-hooks/exhaustive-deps
   const was = useRef(busy);
-  useEffect(() => { if (was.current && !busy && !keep[key]) { setText(""); load(); } was.current = busy; }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { end.current?.scrollTo(0, end.current.scrollHeight); }, [t]);
+  useEffect(() => { 
+    if (was.current && !busy) {
+      if (!keep[key]) { setText(""); low.current = true; load(); }
+      if (document.activeElement === document.body) focusRef?.current?.focus({ preventScroll: true });
+    }
+    was.current = busy;
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (low.current) end.current?.scrollTo(0, end.current.scrollHeight); }, [t]);
   const send = async (e) => {
     e.preventDefault();
     if (!text.trim() || busy || !settled) return;
     setError("");
     tries[id] ||= crypto.randomUUID();
     try { await fly(key, async () => { await call("/api/messages", { conversation: id, id: tries[id], body: text }); delete tries[id]; delete keep[key]; }); onChange(); }
-    catch (x) { setError(x.message); }
+    catch (x) { if (here.current) setError(x.message); else tell(`Your answer to ${t.conversation.title} may not have gone out. ${x.message}`, null, true); }
   };
   if (!t) return <p className="of-empty" role="status">{error || "Opening"}</p>;
   return (
     <article className="of-item talk" data-s="messages" onPointerDownCapture={look} onKeyDownCapture={look} onWheelCapture={look}>
       <Head mark={{ name: t.conversation.title }} title={t.conversation.title} sub={t.conversation.sub} tools={tools} focusRef={focusRef} />
       <div className="of-thread">
-        <div className="msgs" ref={end} tabIndex={0} aria-label="Conversation">
+        <div className="msgs" ref={end} tabIndex={0} aria-label="Conversation" onScroll={(e) => { const x = e.currentTarget; low.current = x.scrollHeight - x.scrollTop - x.clientHeight < 40; }}>
           {t.messages.map((m) => (
             <div key={m.id} className={m.mine || m.fromOffice ? "ours" : ""}>
               <span className="soft">{m.author}, {clock(m.at)}</span>

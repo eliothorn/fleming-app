@@ -6,7 +6,7 @@ import { addDays, eastern } from "@/lib/office/times";
 import { Letter } from "./Email";
 import Icon from "./icons";
 import { Alert, Thread } from "./Messages";
-import { Ghost, Head, Held, Mark, Panes, Pic, Record, STRAY, backToRow, brief, dollars, shorter, useOffice } from "./parts";
+import { Ghost, Head, Held, Mark, Panes, Pic, Record, STRAY, backToRow, brief, dollars, letGo, shorter, useOffice } from "./parts";
 import { bill, contractor, renewal, repair, todo } from "./records";
 
 const nextMonday = (today) => { let d = addDays(today, 1); while (new Date(`${d}T12:00:00Z`).getUTCDay() !== 1) d = addDays(d, 1); return d; };
@@ -167,7 +167,7 @@ function Opened({ item, aim, by, peek, guard, focusRef, data, leases, repairs, f
   useEffect(() => { if (aim && kind !== "chat" && !document.querySelector(".of-pane .of-mail")) focusRef.current?.focus({ preventScroll: true }); }, [aim]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (isMail && mail(idOf(item))) return letterOf(mail(idOf(item)), { tools, focusRef });
-  if (kind === "chat") return <Thread id={item.open[2]} at={feed?.chats.find((c) => c.id === item.open[2])?.at} peek={peek} aim={aim} tools={tools} focusRef={focusRef} onChange={onFeed} />;
+  if (kind === "chat") return <Thread id={item.open[2]} at={feed?.chats.find((c) => c.id === item.open[2])?.at} peek={peek} aim={aim} guard={guard} tools={tools} focusRef={focusRef} onChange={onFeed} />;
   const alert = kind === "alert" && feed?.alerts.find((a) => `alert:${a.id}` === item.key);
   if (alert) return <Alert a={alert} title={item.title} tools={tools} focusRef={focusRef} />;
 
@@ -224,9 +224,10 @@ export default function Day({ day, status, loading, notice, onUndo, onAdd, onMor
   const heading = useRef(null);
   const every = day.groups.flatMap((g) => g.items);
   const seen = day.groups.filter((g) => isOpen(g.k)).flatMap((g) => g.items);
-  // A conversation's line gets a new name with each message in it.
+  // A conversation's line gets a new name with each message in it, and a lease's
+  // when the day it ends is corrected.
   const chat = /^chat:([^:]+)/.exec(picked || "")?.[1];
-  let item = picked && every.find((x) => keyOf(x) === picked || (chat && kindOf(x) === "chat" && x.open[2] === chat));
+  let item = picked && every.find((x) => keyOf(x) === picked || (chat && kindOf(x) === "chat" && x.open[2] === chat) || (kindOf(x) === "renewal" && picked.startsWith(`renewal:${x.r.id}-`)));
   if (picked && !item) {
     // Something typed and not sent stays in view when a check takes the line away.
     const words = keep[wordsOf(picked)];
@@ -259,9 +260,9 @@ export default function Day({ day, status, loading, notice, onUndo, onAdd, onMor
     gone.current = null; delete guard.current[k];
     setPicked(k); setAim((a) => ({ n: by === "act" ? a.n + 1 : 0, by, k: wordsOf(k) }));
   };
-  const off = (fn) => (x, ...rest) => { gone.current = keyOf(x); return fn(x, ...rest); };
+  const off = (fn) => (x, ...rest) => letGo(gone, keyOf(x), fn)(x, ...rest);
   const doing = { onDone: off(onDone), onLater: off(onLater), onDismiss: off(onDismiss) };
-  const letgo = (fn) => (...a) => { gone.current = current; return fn(...a); };
+  const letgo = (fn) => letGo(gone, current, fn);
   const finishing = (r) => opened.finishing(r, letgo);
   const onAct = (what, m) => (what === "handled" ? letgo(opened.onAct) : opened.onAct)(what, m);
 

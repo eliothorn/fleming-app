@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signOut } from "@/lib/auth/client";
 import { askFor, buildDay } from "@/lib/office/day";
-import { contractorPaperwork, renewalFollowUp, renewalOffer, repairCheck } from "@/lib/office/letters";
+import { contractorPaperwork, ownerCheckIn, renewalFollowUp, renewalOffer, repairCheck } from "@/lib/office/letters";
 import Day from "./Day";
 import { Email, EmailSetup } from "./Email";
 import Icon from "./icons";
@@ -13,7 +13,7 @@ import Install, { useInstall } from "./Install";
 import Messages from "./Messages";
 import Owners from "./Owners";
 import Search from "./Search";
-import { Chips, Compose, FinishRepair, Ghost, List, ListHead, Panes, Shared, call, clock, plural, useWide } from "./parts";
+import { Chips, Compose, FinishRepair, Ghost, List, ListHead, Panes, Shared, call, clock, plain, plural, slotOf, useWide } from "./parts";
 import { bill, contractor, renewal, repair, todo } from "./records";
 
 const RENEWALS = [
@@ -165,12 +165,21 @@ export default function Office({ me }) {
     for (const e of entries) { const key = `${e.kind}:${e.ref}`; if (e.action === "done") done.add(key); else if (!mailed.has(key)) mailed.set(key, e); }
     return { mailed, done };
   }, [entries]);
-  const leases = useMemo(() => renewals?.data?.rows.map((r) => ({
+  const leases = useMemo(() => {
+    // An offer is kept under the day the lease ends. When that day is corrected
+    // in Buildium, what he's typed goes along.
+    for (const k of Object.keys(keep).filter((x) => x.startsWith("renewal:"))) {
+      const r = renewals?.data?.rows.find((x) => k.startsWith(`renewal:${x.id}-`));
+      const now = r && `renewal:${r.id}-${r.ends || "open"}`;
+      if (now && now !== k && !keep[now]) { keep[now] = keep[k]; delete keep[k]; }
+    }
+    return renewals?.data?.rows.map((r) => ({
     ...r, who: r.tenants.map((t) => t.name).join(" and ") || "Tenant",
     first: r.tenants.map((t) => t.name.split(" ")[0]).filter(Boolean).join(" and "),
     place: [r.property, r.unit && !r.property.endsWith(r.unit) ? `Unit ${r.unit}` : ""].filter(Boolean).join(", "),
     email: r.tenants.find((t) => t.email)?.email || "", phone: r.tenants.find((t) => t.phone)?.phone || "",
-  })).sort((a, b) => (a.ends || "9999").localeCompare(b.ends || "9999")), [renewals]);
+  })).sort((a, b) => (a.ends || "9999").localeCompare(b.ends || "9999"));
+  }, [renewals, keep]);
   // One finished here since Buildium was last checked is off the list already.
   const repairs = useMemo(() => {
     const closed = new Set(marks.filter((m) => m.key.startsWith("closed:") && m.at > (main?.at || "")).map((m) => m.key.slice(7)));
@@ -186,18 +195,33 @@ export default function Office({ me }) {
   const attempt = async (fn) => { try { await fn(); return true; } catch (e) { tell(e.message, null, true); return false; } };
   const desked = async (body) => { const r = await call("/api/office/mail", body); await loadDesk(); return r; };
   const shownAgain = (key) => setAgain((n) => ({ ...n, [key]: (n[key] || 0) + 1 }));
+  // A line that can't be stopped any more keeps its place while others still can,
+  // so no Undo moves under the mouse to a different email.
+  const settle = (outbox, note) => setLeaving((l) => {
+    const now = l.map((x) => (x.id === outbox && x.undo ? { ...x, undo: null, note, tall: document.getElementById(`going-${outbox}`)?.offsetHeight } : x));
+    return now.some((x) => x.undo) ? now : [];
+  });
+  // Undone words go back where they were. If he's started another letter to the
+  // same person since, they go under it.
+  const putWords = (key, form) => {
+    const had = keep[key];
+    keep[key] = had?.text ? { ...had, text: `${had.text}\n\n${form.text}` } : form;
+    shownAgain(key);
+    return had?.text ? "It didn't go out. Its text is under what you were writing." : "";
+  };
   const undo = (outbox, restore) => () => attempt(async () => {
-    const off = () => setLeaving((l) => l.filter((x) => x.id !== outbox));
+    let word = "";
+    const off = (note) => settle(outbox, note);
     // The line stays until there's an answer, so a dropped connection can be tried again.
-    const { letter } = await desked({ do: "undo", id: outbox }).catch((e) => { if (e.status === 409) off(); throw e; });
-    off();
-    if (restore) restore(); else if (letter) { const { key, ...form } = letter; keep[key] = form; shownAgain(key); }
-    tell("It didn't go out. What you wrote is still here.");
+    const { letter } = await desked({ do: "undo", id: outbox }).catch((e) => { if (e.status === 409) off("Too late to stop this one."); throw e; });
+    off("This one was stopped.");
+    if (restore) word = restore(); else if (letter) { const { key, ...form } = letter; word = putWords(key, form); }
+    tell(word || "It didn't go out. What you wrote is still here.");
   });
   // One line each, because two can go out within the same minute.
   const leave = (outbox, to, restore) => {
     setSay(null); setLeaving((l) => [...l, { id: outbox, to, undo: undo(outbox, restore) }]);
-    setTimeout(() => setLeaving((l) => l.filter((x) => x.id !== outbox)), 60_000);
+    setTimeout(() => settle(outbox, `The one to ${to} is on its way.`), 60_000);
   };
 
   const letterOf = (f) => ({ kind: f.kind, refId: f.ref, title: f.to, to: f.to, subject: f.subject, text: f.text, failed: f.id, label: "Open it again" });
@@ -262,11 +286,17 @@ export default function Office({ me }) {
   const SAMPLE = "This is a sample sign-in, so nothing was really sent.";
   const sent = async (m, form, r) => {
     const key = `${m.kind}:${m.refId}`;
-    setMail((had) => (had && `${had.kind}:${had.refId}` === key ? null : had)); noted(m, r); delete keep[key];
+    setMail((had) => (had && slotOf(had) === slotOf(m) ? null : had)); noted(m, r); delete keep[slotOf(m)];
     if (history.mailed.has(key)) shownAgain(key); // the first one closes when its date shows up
     if (m.failed) await desked({ do: "dismiss", id: m.failed }).catch(() => {}); // sent again, so the old one is settled
     if (r.already) { tell(`That same email already went to ${form.to} today, so it wasn't sent again.`); await loadDesk(); }
-    else if (r.outbox) { leave(r.outbox, form.to, () => { keep[key] = { ...form, label: m.label }; shownAgain(key); }); await loadDesk(); }
+    else if (r.outbox) { leave(r.outbox, form.to, () => {
+      if (!m.failed) return putWords(key, { ...form, label: m.label, was: plain(m) });
+      // The line it was opened from is gone, so it goes to that repair's or lease's own letter.
+      const word = putWords(key, form);
+      if (!letterNow(m)) write({ ...m, ...form, failed: undefined });
+      return word;
+    }); await loadDesk(); }
     else tell(r.sample ? SAMPLE : `Sent to ${form.to}.${r.logged === false ? " It couldn't be noted on the list, so the date won't show here later." : ""}`);
   };
   // One at a time for each letter, also when he leaves it and comes back while
@@ -282,7 +312,20 @@ export default function Office({ me }) {
   const sendAll = async (list) => {
     if (batch?.busy) return;
     // The letters as they are now, so nothing typed later goes out by itself.
-    const out = list.map((m) => ({ ...m, ...keep[`owner:${m.refId}`] }));
+    // Only what he changed himself comes from the letter he started. The rest is
+    // from Buildium today, and if both changed the same part he has to look.
+    const clash = [];
+    const out = list.map((m) => {
+      const k = keep[`owner:${m.refId}`]; if (!k) return m;
+      const now = plain(m); const x = { ...m };
+      for (const f of ["to", "subject", "text"]) {
+        if (k.was && k[f] === k.was[f]) continue;
+        x[f] = k[f];
+        if (k.was && now[f] !== k.was[f] && now[f] !== k[f] && !clash.includes(m.title)) clash.push(m.title);
+      }
+      return x;
+    });
+    if (clash.length) { setBatch({ sent: 0, total: out.length, error: `Nothing was sent. Buildium changed after you started the ${clash.length === 1 ? "email" : "emails"} to ${clash.join(", ")}. Open ${clash.length === 1 ? "it" : "each one"} below, then send it there or start it over.` }); return; }
     setBatch({ busy: true, sent: 0, total: out.length });
     for (const [i, m] of out.entries()) {
       try {
@@ -315,6 +358,7 @@ export default function Office({ me }) {
     },
     repair: (r) => ({ ...repairCheck(r, me), kind: "repair", refId: r.id, title: r.who || r.title, to: r.email, label: "Ask if it's fixed" }),
     contractor: (v) => ({ ...contractorPaperwork(v, me, data.taxYear), kind: "contractor", refId: `${v.id}-${data.taxYear}`, title: v.name, to: v.email, label: askFor(v) }),
+    owner: (x) => ({ ...ownerCheckIn(x, me, { name: checkin.name, update: checkin.body }), kind: "owner", refId: `${checkin.key}-${x.id}`, title: x.name, to: x.email, label: "Read and send" }),
   };
   const nav = [
     { k: "today", n: day.count },
@@ -325,7 +369,15 @@ export default function Office({ me }) {
   const mine = connected.find((b) => b.state === "on" && b.address === me.email.toLowerCase())?.address || connected.find((b) => b.state === "on" && b.business === "Stephen Fleming Realty")?.address;
   const from = sample ? null : mine;
   const write = (m) => setMail({ ...m, from });
-  const office = { wide, places, me, desk, keep, flying, fly, again, from, go, write, tell, sendLetter, sheet: mail && `${mail.kind}:${mail.refId}` };
+  // The letter filling the screen, as it would be written now. The lists are
+  // checked behind it, and an address can be corrected while it's open.
+  function letterNow(m) {
+    const rows = { renewal: leases, repair: repairs, contractor: data?.contractors, owner: checkin && data?.owners }[m.kind];
+    for (const r of rows || []) { const x = letters[m.kind](r); if (x && String(x.refId) === String(m.refId)) return { ...x, from }; }
+    return null;
+  }
+  const latest = mail && (mail.failed ? mail : letterNow(mail));
+  const office = { wide, places, me, desk, keep, flying, fly, again, from, go, write, tell, sendLetter, sheet: mail && slotOf(mail) };
   const shared = { log: history, onDone: offList, first, focus, pick };
   const letterFor = (kind) => (r) => { const m = letters[kind](r); return m && { ...m, from }; };
   const searching = find.trim().length > 1;
@@ -450,7 +502,7 @@ export default function Office({ me }) {
           ))}
 
           {section === "owners" && (!data || !checkin ? waiting("Owner check-ins", "the owners", problems.checkin ? "checkin" : "main") : (
-            <Owners owners={data.owners} {...{ checkin, gmail, sample, first, focus, pick }} log={history} onChange={setCheckin} run={batch} onSendAll={sendAll}
+            <Owners owners={data.owners} write={letters.owner} {...{ checkin, gmail, sample, first, focus, pick }} log={history} onChange={setCheckin} run={batch} onSendAll={sendAll}
               head={<ListHead icon="owners" title="Owner check-ins" note={`One email to every owner each quarter, in January, April, July and October. This is the one for ${checkin.name}.`} />} />
           ))}
         </div>
@@ -459,11 +511,11 @@ export default function Office({ me }) {
       {(say || leaving.length > 0) && <div className="of-toast" role="status">
         <div>
           {say && <p className={say.bad ? "bad" : undefined}><Icon name={say.bad ? "alert" : "check"} size={20} /><span>{say.text}</span> {say.undo && <button className="undo" onClick={() => { setSay(null); say.undo(); }}>Undo</button>}</p>}
-          {[...leaving].reverse().map((x) => <p key={x.id}><Icon name="later" size={20} /><span>Going to {x.to} in about a minute.</span> <button className="undo" onClick={x.undo}>Undo</button></p>)}
+          {[...leaving].reverse().map((x) => <p key={x.id} id={`going-${x.id}`} style={x.tall ? { minHeight: x.tall } : undefined}><Icon name="later" size={20} /><span>{x.note || `Going to ${x.to} in about a minute.`}</span> {x.undo && <button className="undo" onClick={x.undo}>Undo</button>}</p>)}
         </div>
         <button className="of-link shut" onClick={() => { setSay(null); setLeaving([]); }}>Close</button>
       </div>}
-      {mail && <Compose key={`${mail.kind}${mail.refId}`} modal mail={mail} onClose={() => setMail(null)} />}
+      {mail && <Compose key={slotOf(mail)} modal mail={latest || mail} stray={!latest} onClose={() => setMail(null)} />}
     </div>
     </Shared.Provider>
   );
